@@ -14,9 +14,10 @@ Attribute VB_Creatable = False
 Attribute VB_PredeclaredId = True
 Attribute VB_Exposed = False
 
-'==================
+
+'===================
 ' Form: frmSettings
-'==================
+'===================
 
 Option Explicit
 
@@ -142,13 +143,13 @@ Private Sub fldMaxLogSize_KeyPress(ByVal KeyAscii As MSForms.ReturnInteger)
 End Sub
 
 Private Sub fldMaxLogSize_Change()
-    If fldMaxLogSize.Text <> "" Then
-        If CLng(fldMaxLogSize.Text) > 10 Then
+    If fldMaxLogSize.text <> "" Then
+        If CLng(fldMaxLogSize.text) > 10 Then
             MsgBox "Max log size cannot exceed 10 MB", vbExclamation
-            fldMaxLogSize.Text = "10"
+            fldMaxLogSize.text = "10"
         End If
-        If maxLogSize <> CLng(fldMaxLogSize.Text) Then
-            maxLogSize = CLng(fldMaxLogSize.Text)
+        If maxLogSize <> CLng(fldMaxLogSize.text) Then
+            maxLogSize = CLng(fldMaxLogSize.text)
             If LogEnabled Then LogToFile "Form: fldMaxLogSize field changed: " & maxLogSize
             'SaveMessageTrackingSettings
         End If
@@ -162,13 +163,13 @@ Private Sub fldMaxLogCount_KeyPress(ByVal KeyAscii As MSForms.ReturnInteger)
 End Sub
 
 Private Sub fldMaxLogCount_Change()
-    If fldMaxLogCount.Text <> "" Then
-        If CInt(fldMaxLogCount.Text) > 10 Then
+    If fldMaxLogCount.text <> "" Then
+        If CInt(fldMaxLogCount.text) > 10 Then
             MsgBox "Max log count exceed 10 files", vbExclamation
-            fldMaxLogCount.Text = "10"
+            fldMaxLogCount.text = "10"
         End If
-        If maxLogCount <> CInt(fldMaxLogCount.Text) Then
-            maxLogCount = CInt(fldMaxLogCount.Text)
+        If maxLogCount <> CInt(fldMaxLogCount.text) Then
+            maxLogCount = CInt(fldMaxLogCount.text)
             If LogEnabled Then LogToFile "Form: fldMaxLogCount field changed: " & maxLogCount
             'SaveMessageTrackingSettings
         End If
@@ -182,13 +183,13 @@ Private Sub fldLogRotateInterval_KeyPress(ByVal KeyAscii As MSForms.ReturnIntege
 End Sub
 
 Private Sub fldLogRotateInterval_Change()
-    If fldLogRotateInterval.Text <> "" Then
-        If CInt(fldLogRotateInterval.Text) > 24 Then
+    If fldLogRotateInterval.text <> "" Then
+        If CInt(fldLogRotateInterval.text) > 24 Then
             MsgBox "Max log check and ritation interval exceed 24 hours", vbExclamation
-            fldLogRotateInterval.Text = "24"
+            fldLogRotateInterval.text = "24"
         End If
-        If LogRotateCheckInterval <> CInt(fldLogRotateInterval.Text) Then
-            LogRotateCheckInterval = CInt(fldLogRotateInterval.Text)
+        If LogRotateCheckInterval <> CInt(fldLogRotateInterval.text) Then
+            LogRotateCheckInterval = CInt(fldLogRotateInterval.text)
             If LogEnabled Then LogToFile "Form: fldLogRotateInterval field changed: " & LogRotateCheckInterval
             'SaveMessageTrackingSettings
         End If
@@ -231,9 +232,9 @@ Private Sub UpdateLogSettingsFields()
         fldMaxLogCount.BackColor = vbWhite
         fldLogRotateInterval.Enabled = True
         fldLogRotateInterval.BackColor = vbWhite
-        fldMaxLogSize.Text = CStr(maxLogSize)
-        fldMaxLogCount.Text = CStr(maxLogCount)
-        fldLogRotateInterval.Text = CStr(LogRotateCheckInterval)
+        fldMaxLogSize.text = CStr(maxLogSize)
+        fldMaxLogCount.text = CStr(maxLogCount)
+        fldLogRotateInterval.text = CStr(LogRotateCheckInterval)
     Else
         fldMaxLogSize.Enabled = False
         fldMaxLogSize.BackColor = Me.BackColor
@@ -259,8 +260,8 @@ Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
     DraftsTrackingEnabled = chkDraftsTrackingEnabled.value
     SavedDraftsTrackingEnabled = chkSavedDraftsTrackingEnabled.value
     maxLogSize = CLng(fldMaxLogSize)
-    maxLogCount = CInt(fldMaxLogCount.Text)
-    LogRotateCheckInterval = CInt(fldLogRotateInterval.Text)
+    maxLogCount = CInt(fldMaxLogCount.text)
+    LogRotateCheckInterval = CInt(fldLogRotateInterval.text)
     SaveMessageTrackingSettings
     If LogEnabled Then LogToFile "Form: Message Tracking Settings: Closed"
 End Sub

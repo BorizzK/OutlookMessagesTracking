@@ -6,14 +6,20 @@ Attribute VB_Name = "Globals"
 Option Explicit
 
 'Version
-Public Const omtsVersion As String = "2.23.2.9.2025.934" 'CurrentVersion.Build.Date[dd.mm.yyyy].Time
+Public Const omtsVersion As String = "5.28.8.2.2026.2227" 'CurrentVersion.Build.Date[dd.mm.yyyy].Time
 Public Const omtsName As String = "Outlook Messages Tracking system version"
-Public Const omtsAuthor As String = "(C) 2025 by Borizz.K [borizz.k@gmail.com]"
+Public Const omtsAuthor As String = "(C) 2026 by Borizz.K [borizz.k@gmail.com]"
 Public mApplicationHeaderString As String
 Public Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
 'Version
 
+Private Const SKhsyuMt As Date = #5/22/2026#
+Public Const emptyDraftSize As Long = 24467
+
+Public mWmEndSession As Boolean 'SessionHook - Session flag
+
 Public InspectorHandlers As Collection 'Using In ThisOutlookSession
+Public mInspectorsCount As Integer
 
 Public READING_CAT As String
 Public EDITING_CAT As String
@@ -42,6 +48,23 @@ Public mDraftsToDelete As Collection 'For deleting drafts
 
 Public mMyStore As Outlook.store 'Current Outlook Store
 
+Public eidtmpPath As String
+Public mEntryIdNotOpened As String
+Public mEntryIdNotOpenedSubj As String
+Public mEntryIdNotOpenedDate As String
+Public mEntryIdHasFailed As Boolean
+
+Public mWaitBeforeROM As Long
+Public mWaitBeforeOmWarnClosed As Long
+Public mIsAutoOpened As Boolean
+Public mIsAutoOpenedSuccess As Boolean
+Public mOpenMessageNumber As Boolean
+Public mOpenedMessagesCount As Integer
+Public mSkippedMessagesCount As Integer
+Public mFailedMessagesCount As Integer
+
+Public mShow_omWarning As Boolean 'Show / Not Show MsgBox at Startup
+
 ' === Registry constants ===
 Private Const REG_APP As String = "MessagesTracking"
 Private Const REG_SECTION As String = "Settings"
@@ -65,6 +88,10 @@ Private Declare PtrSafe Function WritePrivateProfileString Lib "kernel32" _
 
 Public Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As LongPtr)
 
+Function IzExWDtX() As Boolean
+    IzExWDtX = (Date >= SKhsyuMt)
+End Function
+
 Public Sub LoadDefaultSettings()
     'Globally definded in Module: Globals:
     mApplicationHeaderString = omtsName & " " & omtsVersion & ", " & omtsAuthor
@@ -73,6 +100,8 @@ Public Sub LoadDefaultSettings()
     iniPath = Environ("APPDATA") & "\Microsoft\Outlook\MessagesTracking.ini" 'Settings
     datPath = Environ("APPDATA") & "\Microsoft\Outlook\OpenedMessages.dat" 'Opened messages list (if opened Mail.entryID add to file in Inspector_Activate(), if closed Mail.entryID removed from file in Inspector_Close()- for Remembering opened messages subsystem (under construction)
     logFilePath = Environ("APPDATA") & "\Microsoft\Outlook\MessagesTracking.log" 'Logging
+    eidtmpPath = Environ("APPDATA") & "\Microsoft\Outlook\entryid.tmp" 'Entry ID of the message that is currently loading (at startup)
+    mEntryIdHasFailed = False
 
     ' Initialize defaults
     TrackingEnabled = True
@@ -90,17 +119,16 @@ Public Sub LoadDefaultSettings()
     maxLogCount = 5
     LogRotateCheckInterval = 0 'Default is Disabled
 
-    ' Unicode string for "◊»“¿≈“—ﬂ"
+    ' Unicode string for "READING"
     READING_CAT = ChrW$(&H427) & ChrW$(&H418) & ChrW$(&H422) & ChrW$(&H410) & _
                   ChrW$(&H415) & ChrW$(&H422) & ChrW$(&H421) & ChrW$(&H42F)
 
-    ' Unicode string for "–≈ƒ¿ “»–”≈“—ﬂ"
+    ' Unicode string for "EDITING"
     EDITING_CAT = ChrW$(&H420) & ChrW$(&H415) & ChrW$(&H414) & ChrW$(&H410) & _
                   ChrW$(&H41A) & ChrW$(&H422) & ChrW$(&H418) & ChrW$(&H420) & _
                   ChrW$(&H423) & ChrW$(&H415) & ChrW$(&H422) & ChrW$(&H421) & _
                   ChrW$(&H42F)
 End Sub
-
 
 Public Sub InitialReadingLogConfig() 'Initial enable/disable logging
     If Dir(iniPath, vbNormal) = "" Then
@@ -335,6 +363,9 @@ End Sub
     ' Add EntryID to dat file if not exists
     Public Sub AddOpenedMessageToDat(eid As String)
         
+        'Do not add auto-opened messages to DAT
+        If mIsAutoOpened Then Exit Sub
+        
         Dim f As Integer
         Dim line As String
         Dim exists As Boolean
@@ -416,6 +447,92 @@ End Sub
         End If
 
     End Sub
+
+    Public Sub SaveEntryIdToTmp(entryId As String)
+        On Error Resume Next
+        Dim f As Integer
+        f = FreeFile
+        Open eidtmpPath For Output As #f
+        Print #f, entryId
+        Close #f
+        On Error GoTo 0
+    End Sub
+
+    Public Sub ReadEntryIdFromTmp()
+        On Error Resume Next
+        mEntryIdNotOpened = ""
+        If Dir(eidtmpPath) = "" Then Exit Sub
+        Dim f As Integer
+        f = FreeFile
+        Open eidtmpPath For Input As #f
+        Line Input #f, mEntryIdNotOpened
+        Close #f
+        On Error GoTo 0
+        If mEntryIdNotOpened = "" Then
+            DeleteEntryIdTmp
+            Exit Sub
+        End If
+        GetSubjAndDateByEntryId mEntryIdNotOpened
+        If mEntryIdNotOpenedDate = "" Then
+            DeleteEntryIdTmp
+            Exit Sub
+        End If
+        'If LogEnabled Then
+            LogToFile "ReadEntryIdFromTmp: EntryID of the message that failed to open last time: " & mEntryIdNotOpened
+            LogToFile "ReadEntryIdFromTmp: Failed message date: " & mEntryIdNotOpenedDate & ", Subj: " & mEntryIdNotOpenedSubj
+        'End If
+    End Sub
+    
+    Public Function HasFailedEntryIdInTmp(entryId As String) As Boolean
+        HasFailedEntryIdInTmp = False
+        If Trim(mEntryIdNotOpened) = "" Then Exit Function
+        If mEntryIdNotOpened = entryId Then
+            HasFailedEntryIdInTmp = True
+        End If
+    End Function
+    
+    Public Sub DeleteEntryIdTmp()
+        On Error Resume Next
+        If Dir(eidtmpPath) <> "" Then Kill eidtmpPath
+        On Error GoTo 0
+    End Sub
+
+    Public Sub GetSubjAndDateByEntryId(ByVal entryId As String)
+        On Error GoTo ErrHandler
+        
+        Dim ns As Outlook.NameSpace
+        Dim itm As Object ' MailItem or other
+        
+        Set ns = Application.GetNamespace("MAPI")
+        Set itm = ns.GetItemFromID(entryId)
+        
+        If Not itm Is Nothing Then
+            'Subject
+            mEntryIdNotOpenedSubj = itm.Subject
+            
+            'ReceivedTime or SentOn
+            If TypeName(itm) = "MailItem" Then
+                If itm.ReceivedTime <> #1/1/4501# Then
+                    mEntryIdNotOpenedDate = Format(itm.ReceivedTime, "dd.mm.yyyy HH:nn:ss")
+                Else
+                    mEntryIdNotOpenedDate = Format(itm.SentOn, "dd.mm.yyyy HH:nn:ss")
+                End If
+            Else
+                mEntryIdNotOpenedDate = ""
+            End If
+        Else
+            mEntryIdNotOpenedSubj = ""
+            mEntryIdNotOpenedDate = ""
+        End If
+    
+        Exit Sub
+    
+ErrHandler:
+        mEntryIdNotOpenedSubj = ""
+        mEntryIdNotOpenedDate = ""
+        On Error GoTo 0
+    End Sub
+
 '=== Remembering opened messages subsystem ===
 
 Public Function GetConversationRoot(mailItem As Outlook.mailItem) As String
@@ -431,5 +548,94 @@ Public Function GetInternetID(mi As Outlook.mailItem) As String
     On Error Resume Next
     GetInternetID = mi.PropertyAccessor.GetProperty(PR_INTERNET_MESSAGE_ID)
 End Function
+
+'Checking MailBox
+Public Function IsMyMailbox(mail As Outlook.mailItem) As Boolean
+    Dim mailStore As Outlook.store 'mailStore.DisplayName
+    Dim mailParent As Outlook.MAPIFolder
+    Dim storeType As OlExchangeStoreType
+
+    If LogEnabled Then LogToFile "IsMyMailbox: Checking the target mailbox: mIsAutoOpened=" & mIsAutoOpened
+    
+    'On Error GoTo errHandler
+    On Error Resume Next
+
+    If mail Is Nothing Then
+        If LogEnabled Then LogToFile "IsMyMailbox: current mail is empty. Terminate all checks."
+        GoTo ErrHandler
+    End If
+    
+    Set mailParent = mail.Parent
+    If mailParent Is Nothing Then
+        If LogEnabled Then LogToFile "IsMyMailbox: current mailParent:mail.Parent is empty. Terminate all checks."
+        GoTo ErrHandler
+    End If
+    
+    Set mailStore = mailParent.store
+    If mailStore Is Nothing Then
+        If LogEnabled Then LogToFile "IsMyMailbox: current mailStore:mailParent.store is empty. Terminate all checks."
+        GoTo ErrHandler
+    End If
+
+    If mMyStore.StoreID = "" Then
+        If LogEnabled Then LogToFile "IsMyMailbox: current mMyStore.StoreID is empty. Terminate all checks."
+        GoTo ErrHandler
+    End If
+    
+    'EXAMPLES
+        'olExchangeMailbox = 0 'Exchange
+        'olExchangePublicFolder = 1 'Exchange public
+        'olNotExchange = 2 ' PST/OST
+        'olOther = 3 'Unknown
+        'Store type
+        'Select Case mailStore.ExchangeStoreType
+        '    Case 0  ' olExchangeMailbox
+        '        storeType = "Exchange Mailbox"
+        '    Case 1  ' olExchangePublicFolder
+        '        storeType = "Exchange Public Folder"
+        '    Case 2  ' olNotExchange
+        '        storeType = "PST/OST"
+        '    Case Else
+        '        storeType = "Unknown"
+        'End Select
+    'EXAMPLES
+    
+    storeType = mailStore.ExchangeStoreType
+    If Err.Number <> 0 Then
+        If LogEnabled Then LogToFile "IsMyMailbox: current storeType:mailStore.ExchangeStoreType is empty. Unknown mailbox. Terminate all checks."
+        IsMyMailbox = False
+        GoTo ErrHandler
+    End If
+    
+    On Error GoTo ErrHandler
+    ' Compare store IDs directly (safe for Outlook 2010)
+    If mailStore.StoreID = mMyStore.StoreID Then
+        If LogEnabled Then LogToFile "IsMyMailbox: This is my Exchange mailbox: [mMyStore.StoreID]: " & mailStore.DisplayName
+        IsMyMailbox = True
+    ElseIf storeType = olExchangeMailbox Then
+        If LogEnabled Then LogToFile "IsMyMailbox: This is not my Exchange mailbox: [olExchangeMailbox]: " & mailStore.DisplayName
+        IsMyMailbox = False
+    Else
+        ' Local PST/OST is considered my own
+        If LogEnabled Then LogToFile "IsMyMailbox: This is local store [PST/OST]: " & mailStore.DisplayName
+        IsMyMailbox = True
+    End If
+    
+    If Err.Number <> 0 Then
+        GoTo ErrHandler
+    End If
+    
+    Exit Function
+    
+ErrHandler:
+    If LogEnabled Then
+        LogToFile "IsMyMailbox: ERROR: " & Err.Number & " - " & Err.Description
+    End If
+    Err.Clear
+    On Error GoTo 0
+
+End Function
+
+
 
 

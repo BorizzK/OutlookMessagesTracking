@@ -1,7 +1,7 @@
 Attribute VB_Name = "Logger"
-'==================
+'================
 ' Module: Logger
-'==================
+'================
 
 Option Explicit
 

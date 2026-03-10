@@ -15,6 +15,10 @@ Attribute VB_PredeclaredId = True
 Attribute VB_Exposed = False
 
 
+'==========================
+' Form: frmMsgHistoryPoint
+'==========================
+
 'Template for the future
 
 Option Explicit

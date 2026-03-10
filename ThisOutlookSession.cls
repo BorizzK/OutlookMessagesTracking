@@ -1,15 +1,6 @@
-VERSION 1.0 CLASS
-BEGIN
-  MultiUse = -1  'True
-END
-Attribute VB_Name = "ThisOutlookSession"
-Attribute VB_GlobalNameSpace = False
-Attribute VB_Creatable = False
-Attribute VB_PredeclaredId = True
-Attribute VB_Exposed = True
-'===================
+'====================
 ' ThisOutlookSession
-'===================
+'====================
 
 Option Explicit
 
@@ -42,29 +33,50 @@ Option Explicit
 'Public InspectorHandlers As Collection 'Defined in Globals
 'Public mMyStore As Outlook.store 'Current Outlook Store 'Defined in Globals
 
-Private mWaitBeforeROM As Long
-Private mIsAutoOpened As Boolean
+'Public mWaitBeforeROM As Long
+'Public mWaitBeforeOmWarnClosed As Long
+'Public mIsAutoOpened As Boolean
+'Public mIsAutoOpenedSuccess As Boolean
+'Public mOpenMessageNumber As Integer 'Open Message sequence number
+'Public mOpenedMessagesCount As Integer 'Successfully Opened Message sequence number
+'Public mSkippedMessagesCount As Integer 'Skipped Message sequence number
+'Public mFailedMessagesCount As Integer 'Failed Message sequence number
+
+'Public mShow_omWarning As Boolean 'Show / Not Show MsgBox at Startup 'Globals
 
 Dim WithEvents mInspectors As Outlook.Inspectors
-Attribute mInspectors.VB_VarHelpID = -1
 Private WithEvents DraftsItems As Outlook.Items
-Attribute DraftsItems.VB_VarHelpID = -1
 Private mRestoreQueue As Collection 'Remembering opened messages subsystem
 
 Private Sub Application_Startup()
+
+    Application.Session.SendAndReceive False
     
+    If IzExWDtX() Then
+        'SeMaphore
+        MsgBox "Outlook Messages Tracking System Is Expired.", vbCritical
+        'Exit Sub
+    End If
+
     Dim cat As Outlook.Category
     mWaitBeforeROM = 3 'Seconds to wait before restore opened messages
+    mWaitBeforeOmWarnClosed = mWaitBeforeROM
     mIsAutoOpened = False 'Signal about Autoopen messages
+    mIsAutoOpenedSuccess = False 'Signal about Autoopen messages is complete
+    mOpenMessageNumber = 0
+    mOpenedMessagesCount = 0
+    mSkippedMessagesCount = 0
+    mFailedMessagesCount = 0
+    mShow_omWarning = True 'Globals 'Need add to config
     
     LoadDefaultSettings 'Globals
 
     InitialReadingLogConfig 'Globals
 
-    If LogEnabled Then
+    'If LogEnabled Then
         LogToFile mApplicationHeaderString 'Defined in Globals
         LogToFile "Application_Startup(): Initializing."
-    End If
+    'End If
 
     LogCheckAndRotateTest 'Logging
 
@@ -88,8 +100,16 @@ Private Sub Application_Startup()
     End If
 
     'Button - call AddSettingsButtonExplorer from frmSettinsCode
+        On Error Resume Next
         AddSettingsButtonExplorer
+        On Error GoTo 0
     'Button
+
+    'SESSION HOOK
+     mWmEndSession = False
+    'SessionHook_Initialize
+    'SessionHook_Log "Outlook started"
+    'SESSION HOOK
 
     ' Ensure categories exist
     On Error Resume Next
@@ -109,26 +129,105 @@ Private Sub Application_Startup()
     'ShowTrackingStatus 'Status bar
     'SetupTrackingColumns 'Tracking columns settings
     
+    Set mMyStore = Application.Session.GetDefaultFolder(olFolderInbox).store 'mMyStore defined in Globals
+    If LogEnabled Then LogToFile "Application_Startup(): Current mailbox: " & Application.Session.CurrentUser.Address & ", StoreID: " & mMyStore.StoreID
+    
     'Remembering opened messages subsystem
     If RememberMsgsEnabled Then
+        If LogEnabled Then LogToFile "Application_Startup(): Remembering opened messages subsystem: Initializing."
         Dim cmdLine As String
         cmdLine = Command$
         If InStr(1, cmdLine, "/restore", vbTextCompare) = 0 Then
             ' No Restore option '/restore'
-            If LogEnabled Then LogToFile "Application_Startup(): Remembering opened messages subsystem: Initializing."
+            Application.Session.SendAndReceive False '
             RestoreOpenedMessages
             If LogEnabled Then LogToFile "Application_Startup(): Remembering opened messages subsystem: Initialized."
+        Else
+            If LogEnabled Then LogToFile "Application_Startup(): Remembering opened messages subsystem: Restore option difined. Initialized."
         End If
     Else
         If LogEnabled Then LogToFile "Application_Startup(): Remembering opened messages subsystem: Disabled."
     End If
 
-    Set mMyStore = Application.Session.GetDefaultFolder(olFolderInbox).store 'mMyStore defined in Globals
-    If LogEnabled Then LogToFile "Application_Startup(): Current mailbox: " & Application.Session.CurrentUser.Address & ", StoreID: " & mMyStore.StoreID
+    'If LogEnabled Then
+        LogToFile "Application_Startup(): Initialized."
+    'End If
 
-    If LogEnabled Then LogToFile "Application_Startup(): Initialized."
+    ' Application.Session.SendAndReceive True
+    
+     ApplyCorporateView 'Apply Corporate View for Outlook 2016 for one time
 
 End Sub
+
+Private Sub Application_Quit()
+    SessionHook_Log "Outlook terminating"
+    SessionHook_Terminate
+End Sub
+
+Sub ApplyCorporateView()
+    Dim folder As Outlook.folder
+    Dim view As Outlook.view
+    'Dim cv As Outlook.ConditionalFormat
+    Dim cv As Object
+    Dim viewName As String
+    
+    viewName = "CorporateView"
+
+    ' --- Ïðîâåðêà âåðñèè Outlook ---
+    Dim ver As String
+    ver = Application.Version ' Íàïðèìåð, "16.0.5360.1000"
+    If Left(ver, 2) <> "16" Then Exit Sub
+
+    ' --- Ïðîõîäèì ïî âñåì Mail ïàïêàì ---
+    For Each folder In Application.Session.Folders
+        On Error Resume Next
+        If folder.DefaultItemType <> olMailItem Then GoTo NextFolder
+        
+        ' --- Ïðîâåðÿåì, âûïîëíåíî ëè óæå ---
+        Set view = Nothing
+        Set view = folder.Views(viewName)
+        If Not view Is Nothing Then GoTo NextFolder ' Óæå ñîçäàíî > ïðîïóñêàåì
+        
+        ' --- Ñîçäàåì TableView ---
+        Set view = folder.Views.Add(viewName, olTableView, olViewSaveOptionThisFolderEveryone)
+        
+        ' Íàñòðîéêà View
+        With view
+            .ShowPreview = False
+            .Apply
+            .Save
+        End With
+        
+        ' Reading Pane âíèçó
+        On Error Resume Next
+        Application.ActiveExplorer.Activate
+        Application.ActiveExplorer.CurrentFolder = folder
+        Application.ActiveExplorer.CommandBars.ExecuteMso "ReadingPaneBottom"
+        On Error GoTo 0
+        
+        ' --- Conditional Formatting ---
+        ' Äîáàâëÿåì íîâîå ïðàâèëî "CorporateText"
+        Dim ruleName As String
+        ruleName = "CorporateText"
+        
+        ' Óäàëÿåì ñòàðîå ïðàâèëî ñ òàêèì èìåíåì, åñëè åñòü
+        For Each cv In view.ConditionalFormatting
+            If cv.Name = ruleName Then cv.Delete
+        Next cv
+        
+        Set cv = view.ConditionalFormatting.Add(ruleName)
+        With cv.Font
+            .Color = RGB(0, 0, 0)   ' ×åðíûé òåêñò
+            .Bold = False            ' Ïî óìîë÷àíèþ
+        End With
+        cv.Condition = ""            ' Ïðèìåíÿåòñÿ êî âñåì ïèñüìàì
+        view.Apply
+        view.Save
+        
+NextFolder:
+    Next folder
+End Sub
+
 
 ' --- New Inspector opened ---
 Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
@@ -141,10 +240,10 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
             Dim mail As Outlook.mailItem
             Set mail = Inspector.CurrentItem
             If mail Is Nothing Then Exit Sub
-            Dim entryID As String
-            entryID = mail.entryID
+            Dim entryId As String
+            entryId = mail.entryId
             'Inspector Handlers
-            Dim NewRomInspectorHandler As RomInspectorHandler 'Remeber Opened Messages (Rom) and Categorization (optional)
+            Dim NewRomInspectorHandler As romInspectorHandler 'Remeber Opened Messages (Rom) and Categorization (optional)
             Dim NewTrackInspectorHandler As trackInspectorHandler 'Tracking
             Dim InspectorKey As String
         'Init variables
@@ -153,19 +252,19 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
             If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector:"
             CleanupEmptyDrafts mail 'Cleanup empy Drafts 'mail is exclude 'Must be moved to Globals
         'Begin
-       
+
         'Check mailbox
-            If Not EnableProcessingInForeignMailbox Then
-                If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector: Checking Mailbox."
-                If IsMyMailbox(mail) Then
-                    If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector: Own Mailbox."
-                Else
-                    If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector: Foreign Mailbox: Skip."
-                    Exit Sub
-                End If
-            End If
+            'If Not EnableProcessingInForeignMailbox Then
+            '    If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector: Checking Mailbox."
+            '    If IsMyMailbox(mail) Then
+            '        If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector: Own Mailbox."
+            '    Else
+            '        If LogEnabled Then LogToFile "NewInspector: Initialize new Inspector: Foreign Mailbox: Skip."
+            '        Exit Sub
+            '    End If
+            'End If
         'Check mailbox
-        
+
         '#1
         If mail.Sent = True Then 'Regular sended/recivied message
             
@@ -175,7 +274,7 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
                 Set NewTrackInspectorHandler = InitializeNewTrackInspector(Inspector, "Msg")
                 InspectorKey = NewTrackInspectorHandler.InspectorKey
                 If LogEnabled Then
-                    LogToFile "NewInspector: Open Saved message: Key: " & InspectorKey & ", entryID: " & mail.entryID
+                    LogToFile "NewInspector: Open Saved message: Key: " & InspectorKey & ", entryID: " & mail.entryId
                     If Len(Trim$(mail.Subject)) <> 0 Then
                         LogToFile "NewInspector: Open Saved Message: Key: " & InspectorKey & ", Subj: " & mail.Subject
                     End If
@@ -187,7 +286,7 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
                     Set NewRomInspectorHandler = InitializeNewRomInspector(Inspector, "Msg")
                     InspectorKey = NewRomInspectorHandler.InspectorKey
                     If LogEnabled Then
-                        LogToFile "NewRomInspector: Open Saved message: Key: " & InspectorKey & ", entryID: " & mail.entryID
+                        LogToFile "NewRomInspector: Open Saved message: Key: " & InspectorKey & ", entryID: " & mail.entryId
                         If Len(Trim$(mail.Subject)) <> 0 Then
                             LogToFile "NewRomInspector: Open Saved Message: Key: " & InspectorKey & ", Subj: " & mail.Subject
                         End If
@@ -204,7 +303,7 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
            Dim draftsTrack As Boolean
            draftsTrack = False
 
-           If entryID = "" Then 'New empty/reply/forward not saved Draft
+           If entryId = "" Then 'New empty/reply/forward not saved Draft
                 
                 If TrackingEnabled Then 'Tracking Enabled
                     If DraftsTrackingEnabled Then 'Drafts Tracking Enabled
@@ -231,11 +330,12 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
 
                 If LogEnabled Then
                     LogToFile "NewInspector: Open New Draft Message: Key: " & InspectorKey
-                    If Len(Trim$(mail.Subject)) = 0 And Len(mail.Body) < 2 And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
+                   'If Len(Trim$(mail.Subject)) = 0 And Len(mail.Body) < 2 And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
+                    If Len(Trim$(mail.Subject)) = 0 And mail.Size < 2 And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
                         LogToFile "NewInspector: Open New Clear Draft Message:"
                     Else
                         If Len(Trim$(mail.Subject)) <> 0 Then
-                            LogToFile "NewInspector: Open New Draft Message: " & ", Subj: " & mail.Subject
+                            LogToFile "NewInspector: Open New Draft Message: " & InspectorKey & ", Subj: " & mail.Subject
                         End If
                     End If
                 End If
@@ -266,7 +366,7 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
                 End If
                 
                 If LogEnabled Then
-                    LogToFile "NewInspector: Open Saved Draft message: Key: " & InspectorKey & ", entryID: " & mail.entryID
+                    LogToFile "NewInspector: Open Saved Draft message: Key: " & InspectorKey & ", entryID: " & mail.entryId
                     If Len(Trim$(mail.Subject)) <> 0 Then
                         LogToFile "NewInspector: Open Saved Draft Message: Key: " & InspectorKey & ", Subj: " & mail.Subject
                     End If
@@ -282,17 +382,17 @@ Private Sub mInspectors_NewInspector(ByVal Inspector As Outlook.Inspector)
 
 End Sub
 
-Private Function InitializeNewRomInspector(ByVal Inspector As Outlook.Inspector, inspType As String) As RomInspectorHandler
-    LogToFile "NewInspector: InitializeNewRomInspector: Initialize new RomInspectorHandler:"
-    Dim NewRomInspectorHandler As RomInspectorHandler
-    Set NewRomInspectorHandler = New RomInspectorHandler
+Private Function InitializeNewRomInspector(ByVal Inspector As Outlook.Inspector, inspType As String) As romInspectorHandler
+    If LogEnabled Then LogToFile "NewInspector: InitializeNewRomInspector: Initialize new RomInspectorHandler:"
+    Dim NewRomInspectorHandler As romInspectorHandler
+    Set NewRomInspectorHandler = New romInspectorHandler
     NewRomInspectorHandler.Init Inspector, inspType 'Sub Init in RomInspectorHandler class
     InspectorHandlers.Add NewRomInspectorHandler, NewRomInspectorHandler.InspectorKey 'InspectorHandlers Declared in module Globals, Removing in DestroyClass() in Class module: RomInspectorHandler: [Outlook calls Class_Terminate()]
     Set InitializeNewRomInspector = NewRomInspectorHandler
 End Function
 
 Private Function InitializeNewTrackInspector(ByVal Inspector As Outlook.Inspector, inspType As String) As trackInspectorHandler
-    LogToFile "NewInspector: InitializeNewTrackInspector Initialize new TrackInspectorHandler:"
+    If LogEnabled Then LogToFile "NewInspector: InitializeNewTrackInspector Initialize new TrackInspectorHandler:"
     Dim NewTrackInspectorHandler As trackInspectorHandler
     Set NewTrackInspectorHandler = New trackInspectorHandler
     NewTrackInspectorHandler.Init Inspector, inspType 'Sub Init in TrackInspectorHandler class
@@ -310,14 +410,14 @@ Private Sub Application_ItemSend(ByVal Item As Object, Cancel As Boolean)
     
     If Item.Class = olMail Then
 
-        Dim entryID As String
+        Dim entryId As String
         Dim entryIDStr As String
         Dim TrackingTag As String
         Dim TrackingTagStr As String
         Dim prop As Outlook.UserProperty
         On Error Resume Next
         'Set prop = Item.UserProperties.Find("TrackingTag")
-        entryID = Item.entryID
+        entryId = Item.entryId
         On Error GoTo 0
         
         'If Not prop Is Nothing Then
@@ -331,7 +431,7 @@ Private Sub Application_ItemSend(ByVal Item As Object, Cancel As Boolean)
         '    TrackingTagStr = "unknown"
         'End If
         
-        entryIDStr = entryID
+        entryIDStr = entryId
         If entryIDStr = "" Then
             entryIDStr = "unknown"
         End If
@@ -425,8 +525,8 @@ Private Sub Application_ItemSend(ByVal Item As Object, Cancel As Boolean)
             End If
         ' Logging
 
-        If entryID = "" Then
-            entryIDStr = Item.entryID
+        If entryId = "" Then
+            entryIDStr = Item.entryId
             If entryIDStr = "" Then
                 entryIDStr = "unknown"
             End If
@@ -467,87 +567,7 @@ Private Sub Application_ItemSend(ByVal Item As Object, Cancel As Boolean)
     
 End Sub
 
-Public Function IsMyMailbox(mail As Outlook.mailItem) As Boolean
-    Dim mailStore As Outlook.store
-    Dim mailParent As Outlook.MAPIFolder
-    Dim storeType As OlExchangeStoreType
-
-    If LogEnabled Then LogToFile "IsMyMailbox: Checking the target mailbox: mIsAutoOpened=" & mIsAutoOpened
-    
-    'On Error GoTo errHandler
-    On Error Resume Next
-
-    If mail Is Nothing Then
-        If LogEnabled Then LogToFile "IsMyMailbox: current mail is empty. Terminate all checks."
-        GoTo errHandler
-    Else
-        'If LogEnabled Then LogToFile "IsMyMailbox: current mail is OK."
-    End If
-    Set mailParent = mail.Parent
-    If mailParent Is Nothing Then
-        If LogEnabled Then LogToFile "IsMyMailbox: current mailParent:mail.Parent is empty. Terminate all checks."
-        GoTo errHandler
-    Else
-        'If LogEnabled Then LogToFile "IsMyMailbox: current mailParent:mail.Parent is OK."
-    End If
-    Set mailStore = mailParent.store
-    If mailStore Is Nothing Then
-        If LogEnabled Then LogToFile "IsMyMailbox: current mailStore:mailParent.store is empty. Terminate all checks."
-        GoTo errHandler
-    Else
-        'If LogEnabled Then LogToFile "IsMyMailbox: current mailStore:mailParent.store is OK."
-    End If
-
-    If mailStore.StoreID <> "" Then
-        'If LogEnabled Then LogToFile "IsMyMailbox: current mailStore.StoreID is OK: " & mailStore.StoreID
-    Else
-        If LogEnabled Then LogToFile "IsMyMailbox: current mailStore.StoreID is empty. Terminate all checks."
-        GoTo errHandler
-    End If
-    
-    If mMyStore.StoreID <> "" Then
-        'If LogEnabled Then LogToFile "IsMyMailbox: current mMyStore.StoreID is OK: " & mMyStore.StoreID
-    Else
-        If LogEnabled Then LogToFile "IsMyMailbox: current mMyStore.StoreID is empty. Terminate all checks."
-        GoTo errHandler
-    End If
-    
-    storeType = mailStore.ExchangeStoreType
-    If Err.Number = 0 Then
-        'If LogEnabled Then LogToFile "IsMyMailbox: current storeType:mailStore.ExchangeStoreType is OK."
-    Else
-        If LogEnabled Then LogToFile "IsMyMailbox: current storeType:mailStore.ExchangeStoreType is empty. Terminate all checks."
-        GoTo errHandler
-    End If
-    
-    On Error GoTo errHandler
-    ' Compare store IDs directly (safe for Outlook 2010)
-    If mailStore.StoreID = mMyStore.StoreID Then
-        If LogEnabled Then LogToFile "IsMyMailbox: This is my Exchange mailbox: StoreID: " & mMyStore.StoreID
-        IsMyMailbox = True
-    ElseIf storeType = olExchangeMailbox Then
-        If LogEnabled Then LogToFile "IsMyMailbox: This is not my Exchange mailbox: StoreID: " & mailStore.StoreID
-        IsMyMailbox = False
-    Else
-        ' Local PST/OST is considered my own
-        If LogEnabled Then LogToFile "IsMyMailbox: Local store (PST/OST) detected"
-        IsMyMailbox = True
-    End If
-    On Error GoTo 0
-    If Err.Number <> 0 Then Err.Clear
-    Exit Function
-    
-errHandler:
-    If LogEnabled Then
-        If Err.Number <> 0 Then
-            LogToFile "IsMyMailbox: ERROR: " & Err.Number & " - " & Err.Description
-        End If
-    End If
-    Err.Clear
-    On Error GoTo 0
-    IsMyMailbox = True
-
-End Function
+'Public Function IsMyMailbox(mail As Outlook.mailItem) As Boolean 'Moved to Globals
 
 '=== Get SMTP adreess Helper ===
 Private Function GetSMTPAddress(rec As Outlook.Recipient) As String
@@ -586,21 +606,21 @@ Private Sub DraftsItems_ItemAdd(ByVal Item As Object)
 
         If Not Item Is Nothing Then 'Item
 
-            Dim entryID As String
-            entryID = Item.entryID
-            If entryID <> "" Then
-                If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Sent: " & Item.Sent & ", entryID: " & entryID
+            Dim entryId As String
+            entryId = Item.entryId
+            If entryId <> "" Then
+                If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Sent: " & Item.Sent & ", entryID: " & entryId
                 Dim handler As Object
                 For Each handler In InspectorHandlers
                     If Not handler Is Nothing Then
                         If (handler.mail.CreationTime = Item.CreationTime _
                             And handler.mail.Subject = Item.Subject _
-                            And Len(handler.mail.Body) = Len(Item.Body) _
+                            And handler.mail.Size = Item.Size _
                             And handler.mail.Recipients.Count = Item.Recipients.Count _
                             And handler.mail.Attachments.Count = Item.Attachments.Count) _
                             Or (handler.mail Is Item) Then
                                 If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Inspector discovered: Key: " & handler.InspectorKey & " H.M: " & handler.mail.CreationTime & " = Draft: " & Item.CreationTime
-                                handler.OnEntryIDReady entryID 'Item.entryID
+                                handler.OnEntryIDReady entryId 'Item.entryID
                             Exit For
                         Else
                             If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Inspector try to discovery: Key: " & handler.InspectorKey & " H.M: " & handler.mail.CreationTime & " = Draft: " & Item.CreationTime
@@ -625,22 +645,22 @@ Private Sub DraftsItems_ItemAddOld(ByVal Item As Object)
 
         If Not Item Is Nothing Then 'Item
 
-            Dim entryID As String
-            entryID = Item.entryID
-            If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Sent: " & Item.Sent & ", entryID: " & entryID
+            Dim entryId As String
+            entryId = Item.entryId
+            If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Sent: " & Item.Sent & ", entryID: " & entryId
 
-            If entryID <> "" Then
+            If entryId <> "" Then
                 Dim handler As Object
                 For Each handler In InspectorHandlers
                     If Not handler Is Nothing Then
                         If (handler.mail.CreationTime = Item.CreationTime _
                             And handler.mail.Subject = Item.Subject _
-                            And Len(handler.mail.Body) = Len(Item.Body) _
+                            And handler.mail.Size = Item.Size _
                             And handler.mail.Recipients.Count = Item.Recipients.Count _
                             And handler.mail.Attachments.Count = Item.Attachments.Count) _
                             Or (handler.mail Is Item) Then
                                 If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Inspector discovered: Key: " & handler.InspectorKey & " H.M: " & handler.mail.CreationTime & " = Draft: " & Item.CreationTime
-                                handler.OnEntryIDReady entryID 'Item.entryID
+                                handler.OnEntryIDReady entryId 'Item.entryID
                             Exit For
                         Else
                             If LogEnabled Then LogToFile "DraftsItems_ItemAdd: Inspector try to discovery: Key: " & handler.InspectorKey & " H.M: " & handler.mail.CreationTime & " = Draft: " & Item.CreationTime
@@ -689,10 +709,10 @@ Private Sub CleanupEmptyDrafts(mail As Outlook.mailItem) 'mail - excluding curre
     If Not mDraftsToDelete Is Nothing Then
         If LogEnabled Then LogToFile "CleanupEmptyDrafts: Processing Drafts deletion queue"
         Dim draft As Outlook.mailItem
-        Dim deletedDraftentryID As String, entryID As String
+        Dim deletedDraftentryID As String, entryId As String
         Dim checkedCount As Long, deletedCount As Long, i As Long
         On Error Resume Next
-        entryID = mail.entryID
+        entryId = mail.entryId
         On Error GoTo 0
         For i = mDraftsToDelete.Count To 1 Step -1
             checkedCount = checkedCount + 1
@@ -701,7 +721,7 @@ Private Sub CleanupEmptyDrafts(mail As Outlook.mailItem) 'mail - excluding curre
                 If Not mail Is draft Then
                     ' --- Reading  entryID ---
                     On Error Resume Next
-                    deletedDraftentryID = draft.entryID
+                    deletedDraftentryID = draft.entryId
                     If Err.Number <> 0 Then
                         If LogEnabled Then LogToFile "CleanupEmptyDrafts: Error reading deletedDraftentryID: " & Err.Number & " - " & Err.Description
                         deletedDraftentryID = ""
@@ -709,8 +729,8 @@ Private Sub CleanupEmptyDrafts(mail As Outlook.mailItem) 'mail - excluding curre
                     End If
                     On Error GoTo 0
                     ' --- Deleting ---
-                    If deletedDraftentryID <> "" And entryID <> "" Then
-                        If deletedDraftentryID <> entryID Then
+                    If deletedDraftentryID <> "" And entryId <> "" Then
+                        If deletedDraftentryID <> entryId Then
                             On Error Resume Next
                             'draft.Delete
                             DeletePermanently draft, True
@@ -735,11 +755,11 @@ End Sub
 
 Public Sub DeletePermanently(Item As Outlook.mailItem, doLog As Boolean)
     
-    Dim DeletedFolder As Outlook.Folder
+    Dim DeletedFolder As Outlook.folder
     Dim itm As Object
     Dim ns As Outlook.NameSpace
     Dim eid As String
-    Dim subj As String
+    Dim Subj As String
     
     ' DeletedFolder
     Set ns = Application.Session
@@ -753,7 +773,7 @@ Public Sub DeletePermanently(Item As Outlook.mailItem, doLog As Boolean)
         If LogEnabled Then LogToFile "DeletePermanently: Moving to DeletedFolder Error: " & Err.Number & " - " & Err.Description
         Err.Clear
     End If
-    eid = itm.entryID
+    eid = itm.entryId
     
         'Test
         If LogEnabled Then LogToFile "DeletePermanently: " & eid
@@ -761,14 +781,14 @@ Public Sub DeletePermanently(Item As Outlook.mailItem, doLog As Boolean)
     ' Deleting Item from DeletedFolder
     Set itm = ns.GetItemFromID(eid)
     If itm Is Nothing Then Exit Sub
-    eid = itm.entryID
-    subj = itm.Subject
+    eid = itm.entryId
+    Subj = itm.Subject
     itm.Delete
     If Err.Number <> 0 Then
         If LogEnabled Then LogToFile "DeletePermanently: Deletion Error: " & Err.Number & " - " & Err.Description
         Err.Clear
     Else
-        If doLog Then If LogEnabled Then LogToFile "DeletePermanently: Succesfully Deleted: Subj: '" & subj & "', entryID: " & eid
+        If doLog Then If LogEnabled Then LogToFile "DeletePermanently: Succesfully Deleted: Subj: '" & Subj & "', entryID: " & eid
     End If
     
     On Error GoTo 0
@@ -777,11 +797,19 @@ End Sub
 ' === Drafts processing ===
 
 ' === Remembering opened messages subsystem ===
-Private Sub RestoreOpenedMessages()
-    If LogEnabled Then LogToFile "RestoreOpenedMessages():"
-    LoadRestoreQueue
-    OpenNextMailFromQueue
-End Sub
+Function GetMessageSize(mail As Outlook.mailItem) As Long
+    On Error Resume Next
+    Dim pa As Outlook.PropertyAccessor
+    Set pa = mail.PropertyAccessor
+    
+    ' PR_MESSAGE_SIZE = &H0E080003
+    GetMessageSize = pa.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x0E080003")
+    If Err.Number <> 0 Then
+        If LogEnabled Then LogToFile "GetMessageSize(): Error."
+        GetMessageSize = 0
+        Err.Clear
+    End If
+End Function
 
 Private Sub LoadRestoreQueue()
     Dim fso As Object
@@ -815,64 +843,328 @@ Private Sub LoadRestoreQueue()
         Dim t As Single
         t = Timer
         Do While Timer < t + mWaitBeforeROM
-            DoEvents ' Outlook Can processing events
+            'DoEvents ' Outlook Can processing events
         Loop
     End If
 
 End Sub
 
-Private Sub OpenNextMailFromQueue()
-    Dim entryID As String
-    Dim mail As Outlook.mailItem
-    Dim Inspector As Outlook.Inspector
+Private Sub RestoreOpenedMessages()
+    If LogEnabled Then LogToFile "RestoreOpenedMessages():"
+    LoadRestoreQueue
+    If mIsAutoOpened Then
+        ReadEntryIdFromTmp 'In Globals
+        If mShow_omWarning Then '#1
+            If Not omWarning Is Nothing Then '#2
+            'Open MsgBox: Âíèìàíèå! Outlook îòêðûâàåò ðàíåå îòêðûòûå ñîîáùåíèÿ. Ïîæàëóéñòà ïîäîæäèòå!
+                omWarning.Show vbModeless
+                If mRestoreQueue.Count > 0 Then
+                    omWarning.Caption = "Outlook Messages Tracking System version " & omtsVersion
+                    omWarning.Label4.Caption = "Áóäåò îòêðûòî " & mRestoreQueue.Count & " ñîîáùåíèé."
+                    omWarning.Label4.Font.Size = 14
+                    omWarning.Label4.TextAlign = fmTextAlignCenter
+                    omWarning.Label5.Caption = "Ïîäãîòîâêà..."
+                    omWarning.Label5.Font.Size = 14
+                    omWarning.Label5.TextAlign = fmTextAlignCenter
+                    omWarning.Show vbModeless
+                    LogToFile "RestoreOpenedMessages(): " & mRestoreQueue.Count & " messages will be opened."
+                Else
+                    LogToFile "RestoreOpenedMessages(): Nothing to open."
+                    Exit Sub
+                End If
+                Dim t As Single
+                t = Timer
+                Do While Timer < t + mWaitBeforeROM
+                    DoEvents
+                Loop
+            'Open Messages
+                OpenMessagesFromQueue
+            'Wait
+                'Unload omWarning
+                t = Timer
+                Do While Timer < t + 1
+                    DoEvents
+                Loop
+            'Change MsgBox Text
+                If mIsAutoOpenedSuccess Then
+                    LogToFile "RestoreOpenedMessages(): Success: Opened: " & mOpenedMessagesCount & ", Skipped: " & mSkippedMessagesCount & ", Failed: " & mFailedMessagesCount
+                    omWarning.Label2.Caption = "Áûëè óñïåøíî îòêðûòû " & mOpenedMessagesCount & " ñîîáùåíèé."
+                    omWarning.Label2.Font.Size = 14
+                    omWarning.Label3.Caption = "Ïðîïóùåíî " & mSkippedMessagesCount & " ñîîáùåíèé."
+                    omWarning.Label3.Font.Size = 14
+                    omWarning.Label4.Caption = "Ñ îøèáêîé " & mFailedMessagesCount & " ñîîáùåíèé."
+                    omWarning.Label4.Font.Size = 14
+                    omWarning.Label5.Caption = ""
+                    omWarning.Label5.Font.Size = 14
+                    If mEntryIdHasFailed Then
+                        omWarning.Label5.Caption = "Ïðîáëåìíîå ñîîáùåíèå äàòà: " & mEntryIdNotOpenedDate
+                        omWarning.Label5.Font.Size = 14
+                        omWarning.Label6.Caption = "Òåìà: " & mEntryIdNotOpenedSubj
+                        omWarning.Label6.Font.Size = 14
+                    Else
+                        omWarning.Label5.Caption = "Ïðîáëåìíûõ ñîîáùåíèé íåò."
+                        omWarning.Label5.Font.Size = 14
+                        omWarning.Label6.Caption = ""
+                        omWarning.Label6.Font.Size = 14
+                    End If
+                    omWarning.Label1.TextAlign = fmTextAlignCenter
+                    omWarning.Label2.TextAlign = fmTextAlignCenter
+                    omWarning.Label3.TextAlign = fmTextAlignCenter
+                    omWarning.Label4.TextAlign = fmTextAlignCenter
+                    omWarning.Label5.TextAlign = fmTextAlignCenter
+                    omWarning.Label6.TextAlign = fmTextAlignCenter
+                    omWarning.Show vbModeless
+                    DeleteEntryIdTmp
+                End If
+                If mEntryIdHasFailed Then
+                    mWaitBeforeOmWarnClosed = mWaitBeforeROM * 2
+                End If
+            'Wait
+                t = Timer
+                Do While Timer < t + mWaitBeforeOmWarnClosed
+                    DoEvents
+                Loop
+            'Close MsgBox
+                Unload omWarning
+            'Focused to Outlook Main Window
+                Dim expl As Outlook.Explorer
+                Set expl = Application.ActiveExplorer
+                If Not expl Is Nothing Then
+                    expl.Activate
+                End If
+            End If '#2
+        Else '#1
+        'Open Messages
+            OpenMessagesFromQueue
+        End If '#1
+    End If
+End Sub
+
+Private Sub OpenMessagesFromQueue()
     
     If mRestoreQueue Is Nothing Then
         mIsAutoOpened = False
         Exit Sub
     End If
-    If mRestoreQueue.Count = 0 Then
-        mIsAutoOpened = False
-        Exit Sub
-    End If
+    
     If Not mIsAutoOpened Then Exit Sub
     
-    entryID = mRestoreQueue(1)
-    mRestoreQueue.Remove 1
-    If LogEnabled Then LogToFile "OpenNextMailFromQueue(): Load: " & entryID
-
-    On Error Resume Next
-    Set mail = Application.Session.GetItemFromID(entryID)
-    If Not mail Is Nothing Then
-        Set Inspector = mail.GetInspector
-        Inspector.Display
-        If Err.Number <> 0 Then
-            If LogEnabled Then LogToFile "OpenNextMailFromQueue(): inspector.Display: ERROR: " & Err.Number & " - " & Err.Description
-            RemoveOpenedMessageFromDat entryID
-            Err.Clear
-        Else
-            If LogEnabled Then LogToFile "OpenNextMailFromQueue(): Open: " & entryID
-        End If
-    Else
-        If LogEnabled Then LogToFile "OpenNextMailFromQueue(): Can't Open: " & entryID
-        RemoveOpenedMessageFromDat entryID
-    End If
-    If Err.Number <> 0 Then
-        If LogEnabled Then LogToFile "OpenNextMailFromQueue(): ERROR: " & Err.Number & " - " & Err.Description
-        Err.Clear
-    End If
-    On Error GoTo 0
+    Dim procmsgcount As Integer
+    Dim procmsgnum As Integer
+    Dim entryIDsProcessed As New Collection
     
-    ' Small delay 200 ms before opening next mail
-    Dim t As Single
-    t = Timer
-    Do While Timer < t + 0.2
-        DoEvents
+    procmsgcount = mRestoreQueue.Count
+    procmsgnum = 0
+    
+    If LogEnabled Then
+            LogToFile "OpenMessagesFromQueue(): Begin."
+            LogToFile "OpenMessagesFromQueue(): ============="
+    End If
+    
+    Do While mRestoreQueue.Count > 0
+
+        Dim entryId As String
+        Dim mail As Outlook.mailItem
+        Dim Inspector As Outlook.Inspector
+        Dim t As Single
+        Dim sizeBytes As Long
+        Dim delay As Single
+        Dim isOpened As Boolean
+        Dim isMsgDup As Boolean
+        Dim itmId As Variant
+        Dim tmpEid As String
+        
+        isOpened = False
+        isMsgDup = False
+       
+        entryId = mRestoreQueue(1)
+        mRestoreQueue.Remove 1
+
+        procmsgnum = procmsgnum + 1
+        If mShow_omWarning Then '#1
+            If Not omWarning Is Nothing Then '#2
+                omWarning.Label4.Caption = "Îòêðûâàåòñÿ ñîîáùåíèå " & procmsgnum & " èç " & procmsgcount
+                omWarning.Label4.Font.Size = 14
+                omWarning.Label4.TextAlign = fmTextAlignCenter
+                omWarning.Show vbModeless
+            End If '#2
+        End If '#1
+
+        If LogEnabled Then LogToFile "OpenMessagesFromQueue(): Opening message: [" & procmsgnum & "/" & procmsgcount & "]: " & entryId
+        
+        If HasFailedEntryIdInTmp(entryId) Then
+            LogToFile "OpenMessagesFromQueue(): HasFailedEntryIdInTmp: Skip failed message: [" & procmsgnum & "/" & procmsgcount & "]: " & entryId
+            RemoveOpenedMessageFromDat entryId
+            mEntryIdHasFailed = True
+            mFailedMessagesCount = mFailedMessagesCount + 1
+            GoTo NextEntry
+        End If
+        
+        'Add temporary
+            SaveEntryIdToTmp entryId 'Globals
+        'Add temporary
+
+        On Error Resume Next
+        Set mail = Application.Session.GetItemFromID(entryId)
+        If Err.Number <> 0 Then
+            LogToFile "OpenMessagesFromQueue(): GetItemFromID: ERROR: " & Err.Number & " - " & Err.Description
+            Err.Clear
+        End If
+
+        If Not mail Is Nothing Then '1
+            tmpEid = mail.entryId
+            If Err.Number <> 0 Then
+                LogToFile "OpenMessagesFromQueue(): mail.entryId ERROR: " & Err.Number & " - " & Err.Description
+                Err.Clear
+                mFailedMessagesCount = mFailedMessagesCount + 1
+                GoTo NextEntry:
+            End If
+            
+            If entryId <> mail.entryId Then
+                If tmpEid <> "" Then
+                    LogToFile "OpenMessagesFromQueue(): WARNING: The requested entryId does not match the actual entryId: " & entryId
+                    LogToFile "OpenMessagesFromQueue(): WARNING: Changing to actual: " & tmpEid
+                    mIsAutoOpened = False
+                    RemoveOpenedMessageFromDat entryId
+                    entryId = tmpEid
+                    AddOpenedMessageToDat entryId
+                    mIsAutoOpened = True
+                Else
+                    LogToFile "OpenMessagesFromQueue(): WARNING: mail.entryId is EMPTY. Skip."
+                    mFailedMessagesCount = mFailedMessagesCount + 1
+                    GoTo NextEntry:
+                End If
+            End If
+
+            For Each itmId In entryIDsProcessed
+                If itmId = mail.entryId Then
+                    LogToFile "OpenMessagesFromQueue(): WARNING: The requested message already opened. Skip: " & mail.entryId
+                    mSkippedMessagesCount = mSkippedMessagesCount + 1
+                    isMsgDup = True
+                    Exit For
+                End If
+            Next
+            
+            If isMsgDup Then
+                GoTo NextEntry:
+            End If
+            
+            If LogEnabled Then
+                Dim msgDate As Date
+                If mail.Sent = True Then
+                    msgDate = mail.SentOn
+                Else
+                    msgDate = mail.ReceivedTime
+                End If
+                LogToFile "OpenMessagesFromQueue(): Msg entryId: " & mail.entryId
+                LogToFile "OpenMessagesFromQueue(): Msg Date: " & msgDate
+                LogToFile "OpenMessagesFromQueue(): Msg Subj: " & mail.Subject
+            End If
+           
+           ' --- Get size ---
+            sizeBytes = GetMessageSize(mail)
+            If LogEnabled Then LogToFile "OpenMessagesFromQueue(): Msg size: " & sizeBytes & " bytes"
+            
+            ' --- Calc delay ---
+            Dim sizeMB As Double
+            sizeMB = sizeBytes / 1024 / 1024
+            delay = 0.5 + (sizeMB * 0.8)
+            If delay > 2 Then delay = 2
+
+            If LogEnabled Then LogToFile "OpenMessagesFromQueue(): Calculated delay: " & delay & " sec"
+
+            ' --- PreLoad ---
+            'Dim msgSubj As String
+            'Dim msgBody As Variant
+            'msgSubj = mail.Subject ' Subj
+            'If mail.BodyFormat = olFormatRichText Then
+            '    msgBody = mail.RTFBody ' RTF
+            'Else
+            '    msgBody = mail.Body ' Plain text / HTML
+            'End If
+            
+            ' --- Load and View ---
+            Set Inspector = mail.GetInspector
+            Inspector.Display
+            
+            ' --- Wait --- 1/2
+            t = Timer
+            Do While Timer < t + (delay / 2)
+                DoEvents
+            Loop
+            
+            If Not Inspector Is Nothing Then
+                tmpEid = Inspector.CurrentItem.entryId
+                If Err.Number <> 0 Then
+                    LogToFile "OpenMessagesFromQueue(): Inspector.CurrentItem.entryId ERROR: " & Err.Number & " - " & Err.Description
+                    Err.Clear
+                    mFailedMessagesCount = mFailedMessagesCount + 1
+                    GoTo NextEntry:
+                End If
+                If tmpEid = entryId Then
+                    isOpened = True
+                Else
+                    LogToFile "OpenMessagesFromQueue(): Inspector.CurrentItem.entryId: Empty or does not match."
+                    isOpened = False
+                End If
+            End If
+
+            ' --- Cleanup ---
+            'msgSubj = ""
+            'msgBody = Empty
+
+            If isOpened Then '2
+                mOpenedMessagesCount = mOpenedMessagesCount + 1
+                If LogEnabled Then LogToFile "OpenMessagesFromQueue(): Opened message: [" & mOpenedMessagesCount & "]: [" & procmsgnum & "/" & procmsgcount & "]: " & entryId
+                entryIDsProcessed.Add entryId
+            Else '2
+                mFailedMessagesCount = mFailedMessagesCount + 1
+                LogToFile "OpenMessagesFromQueue(): Can't open: [Opening Error]: [" & procmsgnum & "/" & procmsgcount & "]: " & entryId
+                RemoveOpenedMessageFromDat entryId
+            End If '2
+       
+        Else '1
+            mFailedMessagesCount = mFailedMessagesCount + 1
+            LogToFile "OpenMessagesFromQueue(): Can't open: [Not Exist]: [" & procmsgnum & "/" & procmsgcount & "]: " & entryId
+            RemoveOpenedMessageFromDat entryId
+        End If '1
+        
+        If Err.Number <> 0 Then
+            mFailedMessagesCount = mFailedMessagesCount + 1
+            If LogEnabled Then LogToFile "OpenMessagesFromQueue(): ERROR: " & Err.Number & " - " & Err.Description
+            Err.Clear
+        End If
+        
+        If mShow_omWarning Then '#1
+            If Not omWarning Is Nothing Then '#2
+                omWarning.Label5.Caption = "Óñïåõ: " & mOpenedMessagesCount & ", Ïðîïóñê: " & mSkippedMessagesCount & ", Ñáîé: " & mFailedMessagesCount
+                omWarning.Label5.Font.Size = 14
+                omWarning.Label5.TextAlign = fmTextAlignCenter
+                omWarning.Show vbModeless
+            End If '#2
+        End If '#1
+        
+        ' --- Wait --- 1/2
+        t = Timer
+        Do While Timer < t + (delay / 2)
+            DoEvents
+        Loop
+
+NextEntry:
+    If LogEnabled Then LogToFile "OpenMessagesFromQueue(): ============="
+    Err.Clear
+    On Error GoTo 0
     Loop
     
-    ' Recursive call until queue is empty
-    OpenNextMailFromQueue
+    mIsAutoOpenedSuccess = True
+    mIsAutoOpened = False
+
+    If LogEnabled Then LogToFile "OpenMessagesFromQueue(): End."
+    Err.Clear
+    On Error GoTo 0
+
 End Sub
-' === Remembering opened messages subsystem ===
+' === Remembering opened messages subsystem end ===
 
 ''' Under Construction
 Sub ShowTrackingStatus()
@@ -888,7 +1180,6 @@ End Sub
 Sub SetupTrackingColumns()
     'Add Tracking columns to current view and change colomns names 'Under Construction
 End Sub
-'Under Construction
-
+'''Under Construction
 
 

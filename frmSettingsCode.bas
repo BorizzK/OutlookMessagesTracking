@@ -1,7 +1,7 @@
 Attribute VB_Name = "frmSettingsCode"
-'========================
+'=========================
 ' Module: frmSettingsCode
-'========================
+'=========================
 
 Option Explicit
 
@@ -39,9 +39,9 @@ Sub ShowSettingsForm()
         .chkEnableProcessingInForeignMailbox.value = EnableProcessingInForeignMailbox
         .chkDraftsTrackingEnabled.value = DraftsTrackingEnabled
         .chkSavedDraftsTrackingEnabled.value = SavedDraftsTrackingEnabled
-        .fldMaxLogSize.Text = CStr(maxLogSize)
-        .fldMaxLogCount.Text = CStr(maxLogCount)
-        .fldLogRotateInterval.Text = CStr(LogRotateCheckInterval)
+        .fldMaxLogSize.text = CStr(maxLogSize)
+        .fldMaxLogCount.text = CStr(maxLogCount)
+        .fldLogRotateInterval.text = CStr(LogRotateCheckInterval)
         If TrackingEnabled Then
             .chkEnableOpenedCategorization.Enabled = True
             .chkEnableOpenedCategorization.BackColor = vbWhite
@@ -80,16 +80,25 @@ Sub AddSettingsButtonExplorer()
     Dim cb As Office.CommandBar
     Dim ctrl As Office.CommandBarControl
 
-    If LogEnabled Then LogToFile "Button: Message Tracking Settings: Created"
-    
+    If Application.Explorers.Count = 0 Then Exit Sub
+
+    On Error Resume Next
     Set cb = Application.ActiveExplorer.CommandBars("Standard") ' Standard toolbar
+    If Err.Number <> 0 Then Exit Sub
+    On Error GoTo 0
+
+    If LogEnabled Then LogToFile "Button: Message Tracking Settings: Created"
 
     On Error Resume Next
     Set ctrl = cb.FindControl(tag:="SettingsButton")
     On Error GoTo 0
 
     If ctrl Is Nothing Then
+        On Error Resume Next
         Set ctrl = cb.Controls.Add(Type:=1, Temporary:=True) ' msoControlButton
+        ctrl.Style = msoButtonCaption
+        If Err.Number <> 0 Then Exit Sub
+        On Error GoTo 0
         With ctrl
             .Caption = "Message Tracking Settings"
             .tag = "SettingsButton"

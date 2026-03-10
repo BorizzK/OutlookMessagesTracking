@@ -7,9 +7,9 @@ Attribute VB_GlobalNameSpace = False
 Attribute VB_Creatable = False
 Attribute VB_PredeclaredId = False
 Attribute VB_Exposed = False
-'===================================
+'======================================
 ' Class module: TrackInspectorHandler:
-'===================================
+'======================================
 
 Option Explicit
 
@@ -40,11 +40,13 @@ Public Activated As Boolean 'Activated
 Public InspectorKey As String 'Unique ID
 Public MailSubjectLen As Integer
 Public MailBodyLen As Integer
+Public MailBodySize As Long
 Public MailRecipientsCount As Integer
 Public MailAttachmentsCount As Integer
 Public mIsDraft As Boolean
+Public mWmIsDraftSaved As Boolean
 Public mail As Outlook.mailItem
-Public entryID As String
+Public entryId As String
 Public ConversationID As String
 Public ConversationROOT As String
 Public InternetID As String
@@ -54,6 +56,7 @@ Public mIsDeleted As Boolean
 Public mCurrentCategory As String
 Private mIsInspOpened As Boolean 'True - Inspector_Activate, False - Inspector_Close
 Private mInspectorType As String
+Public mIsInMyMailBox As Boolean
 
 Private Sub Class_Initialize()
     InspectorKey = Format(Now, "ddmmyyyyhhmmss") & Format(Int(Rnd * 100000000), "00000000")
@@ -62,6 +65,8 @@ Private Sub Class_Initialize()
     mIsDeleted = False
     ConversationROOT = ""
     mIsInspOpened = True
+    mWmIsDraftSaved = False
+    mIsInMyMailBox = False
 End Sub
 
 Public Sub Init(ByVal Insp As Outlook.Inspector, inspType As String)
@@ -77,7 +82,7 @@ End Sub
 
 Public Sub DestroyInspectorClass()
     
-    If LogEnabled Then LogToFile "DestroyInspectorClass: RomInspectorHandler: Type: " & mInspectorType & ", Key: " & InspectorKey & ", " & Inspector.Caption
+    If LogEnabled Then LogToFile "DestroyInspectorClass: TrackInspectorHandler: Type: " & mInspectorType & ", Key: " & InspectorKey & ", " & Inspector.Caption
     
     Dim h As Object
     On Error Resume Next
@@ -87,18 +92,6 @@ Public Sub DestroyInspectorClass()
         InspectorHandlers.Remove InspectorKey
     End If
 
-    ' OLD
-    'Dim i As Long
-    'RemoveOpenedMessageFromDat entryID
-    'For i = InspectorHandlers.Count To 1 Step -1
-    '    If InspectorHandlers(i).InspectorKey = InspectorKey Then
-    '        If LogEnabled Then LogToFile "DestroyInspectorClass: RomInspectorHandler: Type: " & mInspectorType & ", Key: " & InspectorKey & ", " & Inspector.Caption
-    '        InspectorHandlers.Remove i
-    '        Exit For
-    '    End If
-    'Next i
-    ' OLD
-    
 End Sub
 
 Public Sub MarkAsSended()
@@ -114,10 +107,10 @@ Public Sub MarkAsDeleted()
 End Sub
 
 Public Sub SetCurrentEntryID()
-    If entryID = "" Then
+    If entryId = "" Then
         On Error Resume Next
-        If mail.entryID <> "" Then
-            entryID = mail.entryID
+        If mail.entryId <> "" Then
+            entryId = mail.entryId
         End If
         On Error GoTo 0
     End If
@@ -147,72 +140,94 @@ Private Sub Inspector_Activate()
             Exit Sub
         End If
         
-        entryID = mail.entryID
-        
-         If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Activate: Begin: Key: " & InspectorKey & ", " & Inspector.Caption
+        entryId = mail.entryId
+        mIsDraft = False
+        If mail.Sent = False Then mIsDraft = True
+
+        If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Activate: Begin: Key: " & InspectorKey & ", " & Inspector.Caption
         'If LogEnabled Then LogToFile "Inspector_Activate: Hwnd=" & CStr(mInspectorHwnd) 'Outlook 2013+
 
+        'Check mailbox
+            If Not EnableProcessingInForeignMailbox Then
+                If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Activate: Checking Mailbox."
+                If IsMyMailbox(mail) Then
+                    If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Activate: Own Mailbox."
+                    mIsInMyMailBox = True
+                Else
+                    If RememberMsgsEnabled Then
+                        If entryId <> "" Then
+                            AddOpenedMessageToDat entryId
+                        End If
+                    End If
+                    If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Activate: Foreign Mailbox: Skip."
+                    mIsInMyMailBox = False
+                    Exit Sub
+                End If
+            End If
+        'Check mailbox
+
         ConversationID = mail.ConversationIndex
-        Dim convRoot As String
         InternetID = GetInternetID(mail)
        'mInspectorHwnd = Inspector.Hwnd 'Outlook 2013+
         
-        mIsDraft = False
 
         ' --- Determine editing or reading mode ---
-        If mail.Sent = False Then '2 'If Mail.MessageClass = "IPM.Note.Draft" Then 'NOT WORKING
+        If mIsDraft = True Then '2 'If Mail.MessageClass = "IPM.Note.Draft" Then 'NOT WORKING
             ' Editing mode: Draft: new / reply / forward / draft
             
-            mIsDraft = True
-
             'MailItem.UserProperties.Add "TrackingTag", olText, True
             'MailItem.UserProperties("TrackingTag").value = InspectorKey
 
             If LogEnabled Then
                 LogToFile "Inspector_Activate: Editing mode: " & mail.MessageClass & ": " & Inspector.Caption
                 LogToFile "Inspector_Activate: Editing mode: Creation time: " & mail.CreationTime
-                LogToFile "Inspector_Activate: Editing mode: entryID: " & entryID
+                LogToFile "Inspector_Activate: Editing mode: entryID: " & entryId
                 LogToFile "Inspector_Activate: Editing mode: ConversationID: " & ConversationID
                 LogToFile "Inspector_Activate: Editing mode: InternetID: " & InternetID
             End If
             
-            convRoot = GetConversationRoot(mail)
-            If LogEnabled Then LogToFile "Inspector_Activate: Editing mode: ConversationROOT: " & convRoot
+            ConversationROOT = GetConversationRoot(mail)
+            If LogEnabled Then LogToFile "Inspector_Activate: Editing mode: ConversationROOT: " & ConversationROOT
 
-            'Remove custom fields
-            Dim propName As Variant
-            For Each propName In Array("FirstOpenedAt", "OpenedAt", "ClosedAt")
-                Set prop = mail.UserProperties.Find(propName)
-                If Not prop Is Nothing Then
-                    prop.Delete
-                    If LogEnabled Then LogToFile "Inspector_Activate: Editing mode: cleared PROP: " & propName
+            '..............................................................................................................................................................................
+            
+            If Not mIsAutoOpened Then
+                'Remove custom fields
+                Dim propName As Variant
+                For Each propName In Array("FirstOpenedAt", "OpenedAt", "ClosedAt")
+                    Set prop = mail.UserProperties.Find(propName)
+                    If Not prop Is Nothing Then
+                        prop.Delete
+                        If LogEnabled Then LogToFile "Inspector_Activate: Editing mode: cleared PROP: " & propName
+                    End If
+                Next
+                
+                If EnableOpenedCategorization Then
+                    ' Remove READING_CAT if exists
+                    RemoveCategory mail, READING_CAT 'HasCategory and RemoveCategory defined in Globals
+                    ' Add EDITING_CAT if not present
+                    AddCategory mail, EDITING_CAT 'HasCategory and AddCategory defined in Globals
+                    mCurrentCategory = EDITING_CAT
                 End If
-            Next
-            
-            If EnableOpenedCategorization Then
-                ' Remove READING_CAT if exists
-                RemoveCategory mail, READING_CAT 'HasCategory and RemoveCategory defined in Globals
-                ' Add EDITING_CAT if not present
-                AddCategory mail, EDITING_CAT 'HasCategory and AddCategory defined in Globals
-                mCurrentCategory = EDITING_CAT
+                
+                If ConversationROOT <> "" Then
+                    SaveParent ConversationROOT 'Save parent message 'If message have changes
+                End If
+                On Error Resume Next
+                mail.Save
+                On Error GoTo 0
             End If
+
+            '..............................................................................................................................................................................
             
-            If convRoot <> "" Then
-                SaveParent convRoot 'Save parent message 'If message have changes
-            End If
-           
-            On Error Resume Next
-            mail.Save
-            On Error GoTo 0
-               
             'Remembering opened messages subsystem
             ' --- First Save by EntryID ---
-                If Len(Trim$(mail.entryID)) > 0 Then
-                    entryID = mail.entryID
-                    If LogEnabled Then LogToFile "Inspector_Activate: Editing mode: entryID: " & entryID
+                If Len(Trim$(mail.entryId)) > 0 Then
+                    entryId = mail.entryId
+                    If LogEnabled Then LogToFile "Inspector_Activate: Editing mode: entryID: " & entryId
                     If RememberMsgsEnabled Then
-                        If entryID <> "" Then
-                            AddOpenedMessageToDat entryID
+                        If entryId <> "" Then
+                            AddOpenedMessageToDat entryId
                         End If
                     End If
                 Else
@@ -223,83 +238,96 @@ Private Sub Inspector_Activate()
             'Drafts control
             'Get Message properties
                 MailSubjectLen = Len(Trim$(mail.Subject))
-                MailBodyLen = Len(Trim$(mail.Body))
+                'MailBodyLen = Len(Trim$(mail.Body))
+                MailBodySize = mail.Size
                 MailRecipientsCount = mail.Recipients.Count
                 MailAttachmentsCount = mail.Attachments.Count
             'Drafts control
 
+            '..............................................................................................................................................................................
+        
         Else '2
             ' Reading mode: already sent/received message
 
-            mIsDraft = False
-
             ConversationROOT = GetConversationRoot(mail)
+            
             If LogEnabled Then
                 LogToFile "Inspector_Activate: Reading mode: message: " & mail.MessageClass & ": " & Inspector.Caption
                 LogToFile "Inspector_Activate: Reading mode: Creation time: " & mail.CreationTime
-                LogToFile "Inspector_Activate: Reading mode: entryID: " & entryID
+                LogToFile "Inspector_Activate: Reading mode: entryID: " & entryId
                 LogToFile "Inspector_Activate: Reading mode: ConversationID: " & ConversationID
                 LogToFile "Inspector_Activate: Reading mode: ConversationROOT: " & ConversationROOT
                 LogToFile "Inspector_Activate: Reading mode: InternetID: " & InternetID
             End If
             
-            If EnableOpenedCategorization Then
-                ' Add READING_CAT if not present
-                AddCategory mail, READING_CAT 'HasCategory and AddCategory defined in Globals
-                mCurrentCategory = READING_CAT
-            End If
-
-            If TrackingEnabled Then
-                ' First open begin
-                    Set prop = mail.UserProperties.Find("FirstOpenedAt")
+            If LogEnabled Then LogToFile "Inspector_Activate: " & mInspectorType & ": Reading mode: ConversationROOT: " & ConversationROOT
+            
+            '..............................................................................................................................................................................
+            
+            If Not mIsAutoOpened Then
+                If EnableOpenedCategorization Then
+                    ' Add READING_CAT if not present
+                    AddCategory mail, READING_CAT 'HasCategory and AddCategory defined in Globals
+                    mCurrentCategory = READING_CAT
+                End If
+                If TrackingEnabled Then
+                    ' First open begin
+                        Set prop = mail.UserProperties.Find("FirstOpenedAt")
+                        If prop Is Nothing Then
+                            ' Add prop
+                            Set prop = mail.UserProperties.Add("FirstOpenedAt", olDateTime, True)
+                            prop.value = Now
+                            If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Add PROP: FirstOpenedAt: " & prop.value
+                        ElseIf Year(prop.value) > 4000 Then
+                            ' Fixing zeroed prop
+                            prop.value = Now
+                            If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Fixed PROP: FirstOpenedAt: " & prop.value
+                        Else
+                            If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Existing PROP : FirstOpenedAt: " & prop.value
+                        End If
+                    ' First open end
+        
+                    ' OpenedAt always updates
+                    Set prop = mail.UserProperties.Find("OpenedAt")
                     If prop Is Nothing Then
-                        ' Add prop
-                        Set prop = mail.UserProperties.Add("FirstOpenedAt", olDateTime, True)
-                        prop.value = Now
-                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Add PROP: FirstOpenedAt: " & prop.value
-                    ElseIf Year(prop.value) > 4000 Then
-                        ' Fixing zeroed prop
-                        prop.value = Now
-                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Fixed PROP: FirstOpenedAt: " & prop.value
+                        Set prop = mail.UserProperties.Add("OpenedAt", olDateTime, True)
+                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Add PROP: OpenedAt"
                     Else
-                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Existing PROP : FirstOpenedAt: " & prop.value
+                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Existing PROP: OpenedAt: " & prop.value
                     End If
-                ' First open end
-    
-                ' OpenedAt always updates
-                Set prop = mail.UserProperties.Find("OpenedAt")
-                If prop Is Nothing Then
-                    Set prop = mail.UserProperties.Add("OpenedAt", olDateTime, True)
-                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Add PROP: OpenedAt"
+                    prop.value = Now
+                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Set PROP: OpenedAt: " & prop.value
+        
+                    ' Ensure ClosedAt exists
+                    Set prop = mail.UserProperties.Find("ClosedAt")
+                    If prop Is Nothing Then
+                        Set prop = mail.UserProperties.Add("ClosedAt", olDateTime, True)
+                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Add PROP: ClosedAt"
+                    Else
+                        If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Existing PROP: ClosedAt: " & prop.value
+                    End If
+                    'On Error Resume Next
+                    'mail.Save
+                    'On Error GoTo 0
                 Else
-                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Existing PROP: OpenedAt: " & prop.value
+                    If LogEnabled Then LogToFile "Inspector_Activate: Messages Tracking Disabled. Skip processing custom time fields."
                 End If
-                prop.value = Now
-                If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Set PROP: OpenedAt: " & prop.value
-    
-                ' Ensure ClosedAt exists
-                Set prop = mail.UserProperties.Find("ClosedAt")
-                If prop Is Nothing Then
-                    Set prop = mail.UserProperties.Add("ClosedAt", olDateTime, True)
-                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Add PROP: ClosedAt"
-                Else
-                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: Existing PROP: ClosedAt: " & prop.value
-                End If
-                'On Error Resume Next
-                'mail.Save
-                'On Error GoTo 0
             Else
-                If LogEnabled Then LogToFile "Inspector_Activate: Messages Tracking Disabled. Skip processing custom time fields."
+                If EnableOpenedCategorization Then
+                    mCurrentCategory = READING_CAT
+                End If
             End If
 
+            '..............................................................................................................................................................................
+            
             'Remembering opened messages subsystem
             ' --- Save by EntryID ---
-                If Len(Trim$(mail.entryID)) > 0 Then
-                    entryID = mail.entryID
-                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: EntryID: " & entryID
+                If Len(Trim$(mail.entryId)) > 0 Then
+                    entryId = mail.entryId
+                    If LogEnabled Then LogToFile "Inspector_Activate: Reading mode: EntryID: " & entryId
                     If RememberMsgsEnabled Then
-                        If entryID <> "" Then
-                            AddOpenedMessageToDat entryID
+                        If entryId <> "" Then
+                            AddOpenedMessageToDat entryId
                         End If
                     End If
                 Else
@@ -307,24 +335,34 @@ Private Sub Inspector_Activate()
                 End If
             'Remembering opened messages subsystem
         
+            '..............................................................................................................................................................................
+        
         End If '2
         
-        If LogEnabled Then LogToFile "Inspector_Activate: Is Draft: " & mIsDraft
-
-        If TrackingEnabled Or EnableOpenedCategorization Then
-            On Error Resume Next
-            mail.Save
-            If Err.Number <> 0 Then
-                If LogEnabled Then
-                    LogToFile "Inspector_Activate: ERROR Saving mail: " & mail.Subject & " - " & Err.Number & " - " & Err.Description
-                    If Err.Number = -2147221233 Then LogToFile "Inspector_Activate: Saving mail ERROR: The message may have been deleted, or the connection to the server may have been lost."
+        If LogEnabled Then LogToFile "Inspector_Activate: " & mInspectorType & ": Is Draft: " & mIsDraft & ", Size: " & mail.Size
+        
+        '..............................................................................................................................................................................
+       
+        If Not mIsAutoOpened Then '3
+            If TrackingEnabled Or EnableOpenedCategorization Then
+                On Error Resume Next
+                mail.Save
+                If Err.Number <> 0 Then
+                    If LogEnabled Then
+                        LogToFile "Inspector_Activate: ERROR Saving mail: " & mail.Subject & " - " & Err.Number & " - " & Err.Description
+                        If Err.Number = -2147221233 Then LogToFile "Inspector_Activate: Saving mail ERROR: The message may have been deleted, or the connection to the server may have been lost."
+                    End If
+                    Err.Clear
+                Else
+                    If LogEnabled Then LogToFile "Inspector_Activate: Saving mail: " & mail.Subject
                 End If
-                Err.Clear
-            Else
-                LogToFile "Inspector_Activate: Saving mail: " & mail.Subject
+                On Error GoTo 0
             End If
-            On Error GoTo 0
-        End If
+        Else '3
+            If LogEnabled Then LogToFile "Inspector_Activate: Saving mail skip. mIsAutoOpened = " & mIsAutoOpened
+        End If '3
+        
+        '..............................................................................................................................................................................
         
         If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Activate: End: Key: " & InspectorKey & ", " & Inspector.Caption
     
@@ -338,7 +376,11 @@ Private Sub Inspector_Close()
     If TypeOf Inspector.CurrentItem Is Outlook.mailItem Then
         
         mIsInspOpened = False
-        
+        Dim isEdited As Boolean
+        isEdited = False
+        Dim doRemoveState As Boolean
+        doRemoveState = True
+
         'Dim Mail As Outlook.MailItem
         Dim prop As Outlook.UserProperty
         Dim parts() As String, outCats As String, i As Long
@@ -347,15 +389,52 @@ Private Sub Inspector_Close()
         If LogEnabled Then
             LogToFile "Outlook.Inspector: Inspector_Close: Begin: Key: " & InspectorKey & ", " & Inspector.Caption
         End If
-        
+
+        'Check mailbox
+            If Not EnableProcessingInForeignMailbox Then
+                If mIsInMyMailBox Then
+                    If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: Own Mailbox."
+                Else
+                    If RememberMsgsEnabled Then
+                        If entryId <> "" Then
+                            RemoveOpenedMessageFromDat entryId
+                        End If
+                    End If
+                    If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: Foreign Mailbox: Skip."
+                    GoTo Inspectorcloseend
+                End If
+            End If
+        'Check mailbox
+
+        'WIN API
+        If mWmEndSession Then
+            If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: Closed by WM_ENDSESSION: Key: " & InspectorKey
+            If Not mIsDeleted Then
+                If mIsDraft Then
+                    If RememberMsgsEnabled Then
+                        If Not mWmIsDraftSaved Then
+                            WmEndSessionSaveDraft
+                        Else
+                            If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: Closed by WM_ENDSESSION: Key: " & InspectorKey & ", Draft already saved."
+                        End If
+                    End If
+                End If
+            End If
+            doRemoveState = False
+            GoTo Inspectorcloseend 'GoTo to end of SUB
+        Else
+            If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: Closed by Inspector: Key: " & InspectorKey
+        End If
+        'WIN API
+         
         'Block 0
         If Not mIsDeleted Then
             If Not mIsSended Then
                 Dim exists As Outlook.mailItem
                 On Error Resume Next
-                If entryID = "" Then If Not mail Is Nothing Then entryID = mail.entryID
-                If entryID <> "" Then
-                    Set exists = Application.Session.GetItemFromID(entryID)
+                If entryId = "" Then If Not mail Is Nothing Then entryId = mail.entryId
+                If entryId <> "" Then
+                    Set exists = Application.Session.GetItemFromID(entryId)
                     If exists Is Nothing Then
                         mIsDeleted = True
                         If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: Was Deleted: " & Inspector.Caption
@@ -370,14 +449,14 @@ Private Sub Inspector_Close()
         'Remembering opened messages subsystem
             ' --- Remove by EntryID ---
             On Error Resume Next
-            If entryID = "" Then If Not mail Is Nothing Then entryID = mail.entryID
+            If entryId = "" Then If Not mail Is Nothing Then entryId = mail.entryId
             On Error GoTo 0
-            If entryID <> "" Then
+            If entryId <> "" Then
                 If RememberMsgsEnabled Then
                     On Error Resume Next
-                    If Len(Trim$(entryID)) > 0 Then
-                            If LogEnabled Then LogToFile "Inspector_Close: Call Remove EntryID from dat: " & entryID
-                            RemoveOpenedMessageFromDat entryID
+                    If Len(Trim$(entryId)) > 0 Then
+                            If LogEnabled Then LogToFile "Inspector_Close: Call Remove EntryID from dat: " & entryId
+                            If doRemoveState Then RemoveOpenedMessageFromDat entryId
                     End If
                     On Error GoTo 0
                     If Err.Number <> 0 Then
@@ -420,7 +499,7 @@ Private Sub Inspector_Close()
 
         'Block 5
         If mCurrentCategory <> "" Then
-            RemoveCategory mail, mCurrentCategory 'HasCategory and RemoveCategory defined in Globals
+            If doRemoveState Then RemoveCategory mail, mCurrentCategory 'HasCategory and RemoveCategory defined in Globals
             'On Error Resume Next
             'mail.Save
             'On Error GoTo 0
@@ -456,41 +535,34 @@ Private Sub Inspector_Close()
         Dim doSave As Boolean
         If mIsDraft Then
             'Drafts control
-                Dim isEdited As Boolean
                 isEdited = False
-                If LogEnabled Then
-                    LogToFile "Inspector_Close: Checking Draft: " & entryID
-                    Dim bodyClean As String
-                    bodyClean = Replace(mail.Body, vbCr, "")
-                    bodyClean = Replace(bodyClean, vbLf, "")
-                    bodyClean = Trim$(bodyClean)
-                    LogToFile "Draft Debug: SubjectLen=" & Len(mail.Subject) & _
-                              ", BodyLen=" & Len(mail.Body) & ", bodyClean=" & Len(bodyClean) & _
-                              ", Recipients=" & mail.Recipients.Count & _
-                              ", Attachments=" & mail.Attachments.Count
-                End If
-                If Len(Trim$(mail.Subject)) = 0 And Len(mail.Body) < 2 And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
+                If LogEnabled Then LogToFile "Inspector_Close: " & mInspectorType & ": Checking Draft: Size: " & mail.Size & ", entryId: " & entryId
+               'If Len(Trim$(mail.Subject)) = 0 And Len(mail.Body) < 2 And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
+                If Len(Trim$(mail.Subject)) = 0 And mail.Size < emptyDraftSize And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
                     If mDraftsToDelete Is Nothing Then Set mDraftsToDelete = New Collection
-                    If Not mail Is Nothing Then
-                        mDraftsToDelete.Add mail
-                        If Err.Number <> 0 Then
-                            If LogEnabled Then LogToFile "Inspector_Close: Add Empty Draft to Deletion queue ERROR: " & Err.Number & " - " & Err.Description
-                            Err.Clear
+                    If entryId <> "" Then
+                        If Not mail Is Nothing Then
+                            mDraftsToDelete.Add mail
+                            If Err.Number <> 0 Then
+                                If LogEnabled Then LogToFile "Inspector_Close: Add Empty Draft to Deletion queue ERROR: " & Err.Number & " - " & Err.Description
+                                Err.Clear
+                            Else
+                                If LogEnabled Then LogToFile "Inspector_Close: Add Empty Draft to Deletion queue: " & entryId
+                            End If
                         Else
-                            If LogEnabled Then LogToFile "Inspector_Close: Add Empty Draft to Deletion queue: " & entryID
+                            If LogEnabled Then LogToFile "Inspector_Close: Cannot add Empty Draft to Deletion queue because it has already been deleted"
                         End If
-                    Else
-                        If LogEnabled Then LogToFile "Inspector_Close: Cannot add Empty Draft to Deletion queue because it has already been deleted"
                     End If
                 Else
                     If Len(Trim$(mail.Subject)) <> MailSubjectLen Then isEdited = True
-                    If Len(Trim$(mail.Body)) <> MailBodyLen Then isEdited = True
+                    'If Len(Trim$(mail.Body)) <> MailBodyLen Then isEdited = True
+                    If mail.Size <> MailBodySize Then isEdited = True
                     If mail.Recipients.Count <> MailRecipientsCount Then isEdited = True
                     If mail.Attachments.Count <> MailAttachmentsCount Then isEdited = True
                     If isEdited Then
-                        If LogEnabled Then LogToFile "Inspector_Close: Draft have changes: " & entryID
+                        If LogEnabled Then LogToFile "Inspector_Close: Draft have changes: " & entryId
                     Else
-                        If LogEnabled Then LogToFile "Inspector_Close: Draft not have changes: " & entryID
+                        If LogEnabled Then LogToFile "Inspector_Close: Draft not have changes: " & entryId
                     End If
                 End If
             'Drafts control
@@ -513,7 +585,7 @@ Private Sub Inspector_Close()
                 End If
                 Err.Clear
             Else
-                 If LogEnabled Then LogToFile "Inspector_Close: Saving mail: " & entryID
+                 If LogEnabled Then LogToFile "Inspector_Close: Saving mail: " & entryId
             End If
             On Error GoTo 0
         End If
@@ -525,6 +597,8 @@ Private Sub Inspector_Close()
         
         '..............................................................................................................................................................................
         
+Inspectorcloseend:
+
         If LogEnabled Then LogToFile "Outlook.Inspector: Inspector_Close: End: Key: " & InspectorKey & ", " & Inspector.Caption
     
         DestroyInspectorClass
@@ -543,25 +617,25 @@ Public Sub OnEntryIDReady(eid As String)
         Exit Sub
     End If
     
-    If entryID = "" Then
+    If entryId = "" Then
         
         'Error check
-            If mail.entryID <> "" Then
-                entryID = mail.entryID
-                If entryID = eid Then
-                    If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": WARNING: Already set same mail.entryID: " & entryID
+            If mail.entryId <> "" Then
+                entryId = mail.entryId
+                If entryId = eid Then
+                    If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": WARNING: Already set same mail.entryID: " & entryId
                 Else
-                    If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": ERROR: Already set diff mail.entryID: " & entryID & " >> " & eid
+                    If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": ERROR: Already set diff mail.entryID: " & entryId & " >> " & eid
                 End If
                 Exit Sub
             End If
         'Error check
 
         'Set entryID 'mail.entryID can be set with little delay
-            entryID = eid
+            entryId = eid
             If mIsInspOpened Then
                 If RememberMsgsEnabled Then
-                    AddOpenedMessageToDat entryID
+                    AddOpenedMessageToDat entryId
                 End If
                 If mIsDraft Then
                     If EnableOpenedCategorization Then
@@ -573,36 +647,36 @@ Public Sub OnEntryIDReady(eid As String)
                 End If
             End If
         'Set entryID
-        If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": EntryID set: " & entryID
+        If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": EntryID set: " & entryId
     
-    ElseIf entryID = eid Then
+    ElseIf entryId = eid Then
         
-        If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": WARNING: Already set same EntryID: " & entryID
+        If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": WARNING: Already set same EntryID: " & entryId
     
     Else
         
-        If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": ERROR: Already set diff EntryID: " & entryID & " >> " & eid
+        If LogEnabled Then LogToFile "OnEntryIDReady: Key: " & InspectorKey & ": ERROR: Already set diff EntryID: " & entryId & " >> " & eid
     
     End If
 
 End Sub
 
 Public Sub SetEntryID()
-    If entryID = "" Then
-        If mail.entryID <> "" Then
-            entryID = mail.entryID
+    If entryId = "" Then
+        If mail.entryId <> "" Then
+            entryId = mail.entryId
         End If
     End If
 End Sub
 
-Public Sub SaveParent(CV As String)
+Public Sub SaveParent(cv As String)
     Dim i As Long
     'Find the corresponding conversationROOT and save the mail in that class
     For i = InspectorHandlers.Count To 1 Step -1
         If Not InspectorHandlers(i) Is Nothing Then
             'If UCase$(InspectorHandlers(i).ConversationROOT) = UCase$(CV) Then
-            If InspectorHandlers(i).ConversationROOT = CV Then
-                If LogEnabled Then LogToFile "SaveParent: Key: " & InspectorKey & ", Target ConversationROOT: " & InspectorHandlers(i).ConversationROOT & ":" & CV
+            If InspectorHandlers(i).ConversationROOT = cv Then
+                If LogEnabled Then LogToFile "SaveParent: Key: " & InspectorKey & ", Target ConversationROOT: " & InspectorHandlers(i).ConversationROOT & ":" & cv
                 InspectorHandlers(i).SaveMail
                 Exit For
             End If
@@ -618,14 +692,46 @@ Public Sub SaveMail()
             If LogEnabled Then LogToFile "SaveMail: Key: " & InspectorKey & ", ERROR: " & Err.Number & " - " & Err.Description
             Err.Clear
         Else
-            If LogEnabled Then LogToFile "SaveMail: Key: " & InspectorKey & ", Saving: " & mail.Subject & ", EntryID=" & mail.entryID
+            If LogEnabled Then LogToFile "SaveMail: Key: " & InspectorKey & ", Saving: " & mail.Subject & ", EntryID=" & mail.entryId
         End If
         On Error GoTo 0
     End If
 End Sub
 
+Public Sub WmEndSessionSaveDraft()
+    On Error Resume Next
+   'If Len(Trim$(mail.Subject)) = 0 And Len(mail.Body) < 2 And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
+    If Len(Trim$(mail.Subject)) = 0 And mail.Size < emptyDraftSize And mail.Recipients.Count = 0 And mail.Attachments.Count = 0 Then
+        If LogEnabled Then LogToFile "WmEndSessionSaveDraft: Saving Opened Draft: Key: " & InspectorKey & ": Skip, Becouse Draft is empty."
+        On Error GoTo 0
+        Exit Sub
+    End If
+    On Error GoTo 0
+    If mWmIsDraftSaved Then
+        Exit Sub
+    End If
+    If mIsDraft Then
+        If Not mIsDeleted Then
+            If RememberMsgsEnabled Then
+                If EnableOpenedCategorization Then
+                    MarkAsEDIT
+                End If
+                If LogEnabled Then LogToFile "WmEndSessionSaveDraft: Saving Opened Draft: Key: " & InspectorKey
+                SaveMail
+                On Error Resume Next
+                If mail.entryId <> "" Then If entryId = "" Then entryId = mail.entryId
+                If entryId <> "" Then
+                    AddOpenedMessageToDat entryId
+                    mWmIsDraftSaved = True
+                End If
+                On Error GoTo 0
+            End If
+        End If
+    End If
+End Sub
+
 Public Sub MarkAsEDIT()
-    If Not IsOpened Then Exit Sub
+    If Not isOpened Then Exit Sub
     ' Remove READING_CAT if exists
     RemoveCategory mail, READING_CAT 'HasCategory and RemoveCategory defined in Globals
     ' Add EDITING_CAT if not present
@@ -634,7 +740,7 @@ Public Sub MarkAsEDIT()
 End Sub
 
 Public Sub MarkAsREAD()
-    If Not IsOpened Then Exit Sub
+    If Not isOpened Then Exit Sub
     ' Remove EDITING_CAT if exists
     RemoveCategory mail, EDITING_CAT 'HasCategory and RemoveCategory defined in Globals
     ' Add READING_CAT if not present
@@ -643,7 +749,7 @@ Public Sub MarkAsREAD()
 End Sub
 
 Public Sub RemoveAllCategories()
-    If Not IsOpened Then Exit Sub
+    If Not isOpened Then Exit Sub
     ' Remove READING_CAT if exists
     RemoveCategory mail, READING_CAT 'HasCategory and RemoveCategory defined in Globals
     ' Remove EDITING_CAT if not present
@@ -651,7 +757,7 @@ Public Sub RemoveAllCategories()
     mCurrentCategory = ""
 End Sub
 
-Public Function IsOpened() As Boolean
-    IsOpened = mIsInspOpened
+Public Function isOpened() As Boolean
+    isOpened = mIsInspOpened
 End Function
 
