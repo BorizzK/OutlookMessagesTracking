@@ -139,7 +139,7 @@ Private Sub Application_Startup()
         cmdLine = Command$
         If InStr(1, cmdLine, "/restore", vbTextCompare) = 0 Then
             ' No Restore option '/restore'
-            Application.Session.SendAndReceive False '
+            Application.Session.SendAndReceive False
             RestoreOpenedMessages
             If LogEnabled Then LogToFile "Application_Startup(): Remembering opened messages subsystem: Initialized."
         Else
@@ -155,7 +155,7 @@ Private Sub Application_Startup()
 
     ' Application.Session.SendAndReceive True
     
-     ApplyCorporateView 'Apply Corporate View for Outlook 2016 for one time
+    ' ApplyCorporateView 'Apply Corporate View for Outlook 2016 for one time
 
 End Sub
 
