@@ -6,14 +6,14 @@ Attribute VB_Name = "Globals"
 Option Explicit
 
 'Version
-Public Const omtsVersion As String = "5.28.8.2.2026.2227" 'CurrentVersion.Build.Date[dd.mm.yyyy].Time
+Public Const omtsVersion As String = "5.28.10.3.2026.1037" 'CurrentVersion.Build.Date[dd.mm.yyyy].Time
 Public Const omtsName As String = "Outlook Messages Tracking system version"
 Public Const omtsAuthor As String = "(C) 2026 by Borizz.K [borizz.k@gmail.com]"
 Public mApplicationHeaderString As String
 Public Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
 'Version
 
-Private Const SKhsyuMt As Date = #5/22/2026#
+Private Const SKhsyuMt As Date = #5/24/2026#
 Public Const emptyDraftSize As Long = 24467
 
 Public mWmEndSession As Boolean 'SessionHook - Session flag

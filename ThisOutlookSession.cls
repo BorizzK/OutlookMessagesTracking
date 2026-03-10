@@ -173,32 +173,32 @@ Sub ApplyCorporateView()
     
     viewName = "CorporateView"
 
-    ' --- ГЏГ°Г®ГўГҐГ°ГЄГ  ГўГҐГ°Г±ГЁГЁ Outlook ---
+    ' --- Проверка версии Outlook ---
     Dim ver As String
-    ver = Application.Version ' ГЌГ ГЇГ°ГЁГ¬ГҐГ°, "16.0.5360.1000"
+    ver = Application.Version ' "16.0.5360.1000"
     If Left(ver, 2) <> "16" Then Exit Sub
 
-    ' --- ГЏГ°Г®ГµГ®Г¤ГЁГ¬ ГЇГ® ГўГ±ГҐГ¬ Mail ГЇГ ГЇГЄГ Г¬ ---
+    ' --- Проходим по всем Mail папкам ---
     For Each folder In Application.Session.Folders
         On Error Resume Next
         If folder.DefaultItemType <> olMailItem Then GoTo NextFolder
         
-        ' --- ГЏГ°Г®ГўГҐГ°ГїГҐГ¬, ГўГ»ГЇГ®Г«Г­ГҐГ­Г® Г«ГЁ ГіГ¦ГҐ ---
+        ' --- Проверяем, выполнено ли уже ---
         Set view = Nothing
         Set view = folder.Views(viewName)
-        If Not view Is Nothing Then GoTo NextFolder ' Г“Г¦ГҐ Г±Г®Г§Г¤Г Г­Г® > ГЇГ°Г®ГЇГіГ±ГЄГ ГҐГ¬
+        If Not view Is Nothing Then GoTo NextFolder ' Уже создано > пропускаем
         
-        ' --- Г‘Г®Г§Г¤Г ГҐГ¬ TableView ---
+        ' --- Создаем TableView ---
         Set view = folder.Views.Add(viewName, olTableView, olViewSaveOptionThisFolderEveryone)
         
-        ' ГЌГ Г±ГІГ°Г®Г©ГЄГ  View
+        ' Настройка View
         With view
             .ShowPreview = False
             .Apply
             .Save
         End With
         
-        ' Reading Pane ГўГ­ГЁГ§Гі
+        ' Reading Pane внизу
         On Error Resume Next
         Application.ActiveExplorer.Activate
         Application.ActiveExplorer.CurrentFolder = folder
@@ -206,21 +206,21 @@ Sub ApplyCorporateView()
         On Error GoTo 0
         
         ' --- Conditional Formatting ---
-        ' Г„Г®ГЎГ ГўГ«ГїГҐГ¬ Г­Г®ГўГ®ГҐ ГЇГ°Г ГўГЁГ«Г® "CorporateText"
+        ' Добавляем новое правило "CorporateText"
         Dim ruleName As String
         ruleName = "CorporateText"
         
-        ' Г“Г¤Г Г«ГїГҐГ¬ Г±ГІГ Г°Г®ГҐ ГЇГ°Г ГўГЁГ«Г® Г± ГІГ ГЄГЁГ¬ ГЁГ¬ГҐГ­ГҐГ¬, ГҐГ±Г«ГЁ ГҐГ±ГІГј
+        ' Удаляем старое правило с таким именем, если есть
         For Each cv In view.ConditionalFormatting
             If cv.Name = ruleName Then cv.Delete
         Next cv
         
         Set cv = view.ConditionalFormatting.Add(ruleName)
         With cv.Font
-            .Color = RGB(0, 0, 0)   ' Г—ГҐГ°Г­Г»Г© ГІГҐГЄГ±ГІ
-            .Bold = False            ' ГЏГ® ГіГ¬Г®Г«Г·Г Г­ГЁГѕ
+            .Color = RGB(0, 0, 0)   ' Черный текст
+            .Bold = False           ' По умолчанию
         End With
-        cv.Condition = ""            ' ГЏГ°ГЁГ¬ГҐГ­ГїГҐГІГ±Гї ГЄГ® ГўГ±ГҐГ¬ ГЇГЁГ±ГјГ¬Г Г¬
+        cv.Condition = ""           ' Применяется ко всем письмам
         view.Apply
         view.Save
         
@@ -856,14 +856,14 @@ Private Sub RestoreOpenedMessages()
         ReadEntryIdFromTmp 'In Globals
         If mShow_omWarning Then '#1
             If Not omWarning Is Nothing Then '#2
-            'Open MsgBox: Г‚Г­ГЁГ¬Г Г­ГЁГҐ! Outlook Г®ГІГЄГ°Г»ГўГ ГҐГІ Г°Г Г­ГҐГҐ Г®ГІГЄГ°Г»ГІГ»ГҐ Г±Г®Г®ГЎГ№ГҐГ­ГЁГї. ГЏГ®Г¦Г Г«ГіГ©Г±ГІГ  ГЇГ®Г¤Г®Г¦Г¤ГЁГІГҐ!
+            'Open MsgBox: Внимание! Outlook открывает ранее открытые сообщения. Пожалуйста подождите!
                 omWarning.Show vbModeless
                 If mRestoreQueue.Count > 0 Then
                     omWarning.Caption = "Outlook Messages Tracking System version " & omtsVersion
-                    omWarning.Label4.Caption = "ГЃГіГ¤ГҐГІ Г®ГІГЄГ°Г»ГІГ® " & mRestoreQueue.Count & " Г±Г®Г®ГЎГ№ГҐГ­ГЁГ©."
+                    omWarning.Label4.Caption = "Будет открыто " & mRestoreQueue.Count & " сообщений."
                     omWarning.Label4.Font.Size = 14
                     omWarning.Label4.TextAlign = fmTextAlignCenter
-                    omWarning.Label5.Caption = "ГЏГ®Г¤ГЈГ®ГІГ®ГўГЄГ ..."
+                    omWarning.Label5.Caption = "Подготовка..."
                     omWarning.Label5.Font.Size = 14
                     omWarning.Label5.TextAlign = fmTextAlignCenter
                     omWarning.Show vbModeless
@@ -888,21 +888,21 @@ Private Sub RestoreOpenedMessages()
             'Change MsgBox Text
                 If mIsAutoOpenedSuccess Then
                     LogToFile "RestoreOpenedMessages(): Success: Opened: " & mOpenedMessagesCount & ", Skipped: " & mSkippedMessagesCount & ", Failed: " & mFailedMessagesCount
-                    omWarning.Label2.Caption = "ГЃГ»Г«ГЁ ГіГ±ГЇГҐГёГ­Г® Г®ГІГЄГ°Г»ГІГ» " & mOpenedMessagesCount & " Г±Г®Г®ГЎГ№ГҐГ­ГЁГ©."
+                    omWarning.Label2.Caption = "Были успешно открыты " & mOpenedMessagesCount & " сообщений."
                     omWarning.Label2.Font.Size = 14
-                    omWarning.Label3.Caption = "ГЏГ°Г®ГЇГіГ№ГҐГ­Г® " & mSkippedMessagesCount & " Г±Г®Г®ГЎГ№ГҐГ­ГЁГ©."
+                    omWarning.Label3.Caption = "Пропущено " & mSkippedMessagesCount & " сообщений."
                     omWarning.Label3.Font.Size = 14
-                    omWarning.Label4.Caption = "Г‘ Г®ГёГЁГЎГЄГ®Г© " & mFailedMessagesCount & " Г±Г®Г®ГЎГ№ГҐГ­ГЁГ©."
+                    omWarning.Label4.Caption = "С ошибкой " & mFailedMessagesCount & " сообщений."
                     omWarning.Label4.Font.Size = 14
                     omWarning.Label5.Caption = ""
                     omWarning.Label5.Font.Size = 14
                     If mEntryIdHasFailed Then
-                        omWarning.Label5.Caption = "ГЏГ°Г®ГЎГ«ГҐГ¬Г­Г®ГҐ Г±Г®Г®ГЎГ№ГҐГ­ГЁГҐ Г¤Г ГІГ : " & mEntryIdNotOpenedDate
+                        omWarning.Label5.Caption = "Проблемное сообщение дата: " & mEntryIdNotOpenedDate
                         omWarning.Label5.Font.Size = 14
-                        omWarning.Label6.Caption = "Г’ГҐГ¬Г : " & mEntryIdNotOpenedSubj
+                        omWarning.Label6.Caption = "Тема: " & mEntryIdNotOpenedSubj
                         omWarning.Label6.Font.Size = 14
                     Else
-                        omWarning.Label5.Caption = "ГЏГ°Г®ГЎГ«ГҐГ¬Г­Г»Гµ Г±Г®Г®ГЎГ№ГҐГ­ГЁГ© Г­ГҐГІ."
+                        omWarning.Label5.Caption = "Проблемных сообщений нет."
                         omWarning.Label5.Font.Size = 14
                         omWarning.Label6.Caption = ""
                         omWarning.Label6.Font.Size = 14
@@ -983,7 +983,7 @@ Private Sub OpenMessagesFromQueue()
         procmsgnum = procmsgnum + 1
         If mShow_omWarning Then '#1
             If Not omWarning Is Nothing Then '#2
-                omWarning.Label4.Caption = "ГЋГІГЄГ°Г»ГўГ ГҐГІГ±Гї Г±Г®Г®ГЎГ№ГҐГ­ГЁГҐ " & procmsgnum & " ГЁГ§ " & procmsgcount
+                omWarning.Label4.Caption = "Открывается сообщение " & procmsgnum & " из " & procmsgcount
                 omWarning.Label4.Font.Size = 14
                 omWarning.Label4.TextAlign = fmTextAlignCenter
                 omWarning.Show vbModeless
@@ -1137,7 +1137,7 @@ Private Sub OpenMessagesFromQueue()
         
         If mShow_omWarning Then '#1
             If Not omWarning Is Nothing Then '#2
-                omWarning.Label5.Caption = "Г“Г±ГЇГҐГµ: " & mOpenedMessagesCount & ", ГЏГ°Г®ГЇГіГ±ГЄ: " & mSkippedMessagesCount & ", Г‘ГЎГ®Г©: " & mFailedMessagesCount
+                omWarning.Label5.Caption = "Успех: " & mOpenedMessagesCount & ", Пропуск: " & mSkippedMessagesCount & ", Сбой: " & mFailedMessagesCount
                 omWarning.Label5.Font.Size = 14
                 omWarning.Label5.TextAlign = fmTextAlignCenter
                 omWarning.Show vbModeless
